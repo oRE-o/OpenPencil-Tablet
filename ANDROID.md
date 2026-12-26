@@ -5,6 +5,27 @@ alike. The desktop build is unchanged: the platform-specific work sits behind
 `isAndroid()`, `#[cfg(desktop)]`, or in files only Android compiles. See
 [What changed](#what-changed) for the summary of each area.
 
+## Tablet build
+
+This fork targets arm64-v8a, Android 7.0 or newer. Its application ID is
+`io.github.oreo.openpencil.tablet`. The Kotlin namespace stays unchanged for native bindings.
+Build from the repository root. The [Android tablet workflow](.github/workflows/tablet.yml)
+runs the document and font tests, bundles the editor and produces an unsigned APK.
+Sign it locally using the same private key each time to install updates. No account,
+development server or bundled third-party design files are required to edit a local copy.
+
+## Device checks
+
+1. Keep a separate backup. In Settings → Fonts → Add fonts, select local TTF or OTF
+   files up to 32 MiB each. The app copies usable fonts to private storage, which
+   Android removes when you uninstall the app.
+2. Turn on airplane mode. Launch the app, use Open to pick a local design, change
+   text and save a new file. Make a second edit and save again in the same tab.
+3. Reopen the new file after restarting the app. Check both edits and font weights.
+   Confirm that the original has not changed.
+4. Export a selection as PNG and SVG and open each output in another app. Cancel
+   one save dialog and confirm that the previous file remains intact.
+
 ## Requirements
 
 | Tool        | Version used                               | Notes                                                |
@@ -43,8 +64,7 @@ this file, so run a build once — it may fail later on, in Rust or Gradle, and 
 files are already in place by then:
 
 ```sh
-cd desktop
-bun tauri android build --apk --target aarch64
+node node_modules/@tauri-apps/cli/tauri.js android build --apk --target aarch64 --split-per-abi
 ```
 
 Everything here is generated from `tauri.conf.json` and the plugin list, so regenerating it
@@ -154,7 +174,7 @@ adb install -r app/build/outputs/apk/release/app-arm64-release.apk
 If the APK above does not exist, you are looking at `app-arm64-release-unsigned.apk` —
 sign it first (see [Signing](#signing)).
 
-The package id is `net.dannote.open_pencil`, minimum SDK 24, arm64-v8a only.
+Look for **OpenPencil Tablet** in the Android app list.
 
 ## What changed
 
@@ -172,7 +192,13 @@ The package id is `net.dannote.open_pencil`, minimum SDK 24, arm64-v8a only.
 | `desktop/src/android_save.rs` + `gen/android/.../SavePlugin.kt` | writes to the `content://` document the system picker returns; `std::fs` cannot open one, so the copy goes through the ContentResolver                                               |
 | `src/app/document/io/write.ts`                                  | stages the file in the cache directory and hands the path to the platform, instead of sending megabytes over IPC                                                                     |
 
-## Saving on Android
+## Opening and saving on Android
+
+Android uses the mobile capability set for the main window. The picker may return a
+numeric document ID, so the app reads the provider’s display name before checking
+the file extension. A document opened through `ACTION_GET_CONTENT` is imported as a
+copy because that grant may be read-only. The app uses its private cache directory
+for both staging and cleanup of designs and exports.
 
 `Save` opens the system "save as" sheet and writes through
 `ACTION_CREATE_DOCUMENT`'s `content://` URI. The app stages the document in its cache
@@ -185,9 +211,13 @@ restart: after reopening the app, saving asks for a location once more.
 
 ## Known limitations
 
-- **arm64 only.** `abiFilters` is not set, but only an arm64 library is built; add
+- Cloud sync and account storage have not been validated on Android. Keep backups
+  of designs outside the app. The inherited Android credential backend uses local
+  files, so avoid storing API keys in this test build.
+
+- **ARM64 only.** The workflow targets one ABI; add
   `armeabi-v7a`/`x86_64` to `CARGO` targets and rebuild if you need other devices.
 - **No back-button handling.** The Android back gesture leaves the app rather than
   popping the current dialog or tool.
-- **No mobile file picker integration.** Opening a `.fig` from another app's share sheet
+- **Open from inside the app.** Opening a `.fig` from another app's share sheet
   goes through the deep-link path, which is desktop-only; use File → Open inside the app.

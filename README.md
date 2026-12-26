@@ -1,4 +1,15 @@
-# OpenPencil
+# OpenPencil Tablet
+
+An unofficial ARM64 Android port based on [Blue-Wind-Color’s Android branch](https://github.com/Blue-Wind-Color/open-pencil-Android-arm64/tree/build/android-arm64) and [OpenPencil](https://github.com/open-pencil/open-pencil) 0.17.0.
+This fork is for offline design work on tablets. It installs alongside the original app.
+
+- Open a local design with the Android picker. The first save creates an editable copy.
+- In **Settings → Fonts → Add fonts**, select local TTF or OTF files to keep them available offline.
+- Export PNG and SVG through the system save dialog.
+
+See the [Android build and device checks](ANDROID.md) and the [unsigned build workflow](.github/workflows/tablet.yml). The desktop badges, links and release notes below refer to the upstream project.
+
+## OpenPencil
 
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![npm](https://img.shields.io/npm/v/@open-pencil/cli?label=%40open-pencil%2Fcli)](https://www.npmjs.com/package/@open-pencil/cli)
