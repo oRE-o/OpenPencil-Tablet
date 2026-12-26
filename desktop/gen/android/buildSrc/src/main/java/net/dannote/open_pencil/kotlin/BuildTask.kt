@@ -55,7 +55,9 @@ abstract class BuildTask : DefaultTask() {
         val rootDirRel = rootDirRel ?: throw GradleException("rootDirRel cannot be null")
         val target = target ?: throw GradleException("target cannot be null")
         val release = release ?: throw GradleException("release cannot be null")
-        val args = listOf("tauri", "android", "android-studio-script");
+        // This task runs in desktop/. Node needs the installed CLI script, not a bare
+        // executable name (which it resolves as a missing desktop/tauri module).
+        val args = listOf("../node_modules/@tauri-apps/cli/tauri.js", "android", "android-studio-script")
 
         execOperations.exec {
             workingDir(File(projectDir, rootDirRel))
