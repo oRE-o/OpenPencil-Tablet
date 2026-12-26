@@ -6,6 +6,7 @@ import { isAbortError } from '@open-pencil/std/errors'
 
 import { pickBrowserSaveFile } from '@/app/document/io/capability'
 import { documentFileName } from '@/app/document/io/names'
+import { isAndroid } from '@/app/tauri/env'
 
 /** What the save dialog calls a document's file type. */
 const FILE_TYPE_NAMES: Readonly<Record<DocumentKind, string>> = {
@@ -14,10 +15,17 @@ const FILE_TYPE_NAMES: Readonly<Record<DocumentKind, string>> = {
   slides: 'Figma Slides deck'
 }
 
-export async function chooseTauriFigSavePath(kind: DocumentKind) {
+export async function chooseTauriFigSavePath(kind: DocumentKind, documentName?: string) {
+  const android = isAndroid()
+  const name = android && documentName ? documentName.replace(/[/\\]/g, '-') : 'Untitled'
   return save({
-    defaultPath: documentFileName('Untitled', kind),
-    filters: [{ name: FILE_TYPE_NAMES[kind], extensions: [DOCUMENT_EXTENSIONS[kind]] }]
+    defaultPath: documentFileName(name, kind),
+    filters: [
+      {
+        name: FILE_TYPE_NAMES[kind],
+        extensions: [android ? 'application/octet-stream' : DOCUMENT_EXTENSIONS[kind]]
+      }
+    ]
   })
 }
 

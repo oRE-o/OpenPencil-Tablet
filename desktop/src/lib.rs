@@ -162,6 +162,8 @@ pub fn run() {
             launch::paths::path_matches_suffix,
             list_system_fonts,
             load_system_font,
+            #[cfg(target_os = "android")]
+            fonts::tablet::import_tablet_fonts,
             icons::sf_symbols_catalogue,
             icons::sf_symbols_render,
             proxy_http_request,
@@ -199,6 +201,8 @@ pub fn run() {
 
             // Panics from here on are kept for the next launch to offer as a report.
             if let Ok(directory) = app.path().app_data_dir() {
+                #[cfg(target_os = "android")]
+                fonts::tablet::set_directory(directory.join("files").join("tablet-fonts"));
                 system::crash::install_panic_hook(
                     directory,
                     app.package_info().version.to_string(),

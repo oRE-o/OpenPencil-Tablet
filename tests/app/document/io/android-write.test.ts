@@ -1,3 +1,4 @@
+import { BaseDirectory } from '@tauri-apps/plugin-fs'
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 
 import { clearTauriMocks, mockTauriIPC } from '#tests/helpers/tauri/mocks'
@@ -102,12 +103,19 @@ const answerPlatform = (
   if (command === 'plugin:fs|write_file') {
     if (writeRejects) throw new Error('no space left')
     const path = pathOf(options)
+    if (path.startsWith('openpencil-save-')) {
+      const headers = (options as { headers: { options: string } }).headers
+      expect(JSON.parse(headers.options)).toMatchObject({ baseDir: BaseDirectory.AppCache })
+    }
     // args arrive as a number array over IPC.
     cache.set(path, new Uint8Array(args as number[]))
     return null
   }
   if (command === 'plugin:fs|remove') {
     const path = (args as { path?: string })?.path ?? ''
+    if (path.startsWith('openpencil-save-')) {
+      expect(args).toMatchObject({ options: { baseDir: BaseDirectory.AppCache } })
+    }
     removals.push(path)
     cache.delete(path)
     return null
@@ -198,6 +206,15 @@ describe('writing to a content:// target on Android', () => {
     expect(sourcePath).toMatch(/^\/cache\/openpencil-save-\d+-\d+\.fig$/)
     // And the staging file is gone once the copy has read it.
     expect(removals).toEqual([sourcePath.slice('/cache/'.length)])
+    expect(cache.size).toBe(0)
+  })
+
+  test('writes an exported image using the selected Android document', async () => {
+    const { writeTauriExportFile } = await import('@/app/document/export/files')
+    const uri = 'content://provider/document/987'
+    await writeTauriExportFile(uri, new Uint8Array([137, 80, 78, 71]))
+    expect(platformWrites).toHaveLength(1)
+    expect(platformWrites[0]).toMatchObject({ uri })
     expect(cache.size).toBe(0)
   })
 

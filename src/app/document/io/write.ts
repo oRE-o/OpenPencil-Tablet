@@ -31,7 +31,7 @@ let stagingWrites = 0
  * and the platform copies them through its ContentResolver — sending a multi-megabyte
  * design file over IPC would be slow and memory-hungry on a device.
  */
-async function writeToAndroidDocument(uri: string, data: Uint8Array): Promise<void> {
+export async function writeToAndroidDocument(uri: string, data: Uint8Array): Promise<void> {
   // Each save stages its own file: nothing serializes two saves around this name, and a
   // shared one would let the first one's cleanup delete the bytes the second one is copying.
   stagingWrites += 1
@@ -39,13 +39,14 @@ async function writeToAndroidDocument(uri: string, data: Uint8Array): Promise<vo
   // The write itself is inside the guard: a full disk fails there rather than in the copy,
   // and a staged file left behind by that failure would never be cleaned up.
   try {
-    await tauriWrite(name, data, { baseDir: BaseDirectory.Cache })
+    // On Android Cache points to external storage. The native writer reads appCacheDir().
+    await tauriWrite(name, data, { baseDir: BaseDirectory.AppCache })
     await invoke('write_content_uri', {
       uri,
       sourcePath: `${await appCacheDir()}/${name}`
     })
   } finally {
-    await remove(name, { baseDir: BaseDirectory.Cache }).catch(() => undefined)
+    await remove(name, { baseDir: BaseDirectory.AppCache }).catch(() => undefined)
   }
 }
 

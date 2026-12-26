@@ -18,6 +18,7 @@ import { isAbortError } from '@open-pencil/std/errors'
 
 import type { ExportOptions } from '@/app/document/export/types'
 import { pickBrowserSaveFile, supportsFileSystemAccess } from '@/app/document/io/capability'
+import { writeToAndroidDocument } from '@/app/document/io/write'
 import { isTauri } from '@/app/tauri/env'
 
 type ExportData = string | ArrayBuffer | Uint8Array
@@ -113,6 +114,7 @@ export async function chooseTauriExportPath(fileName: string, format: string, ex
 }
 
 export async function writeTauriExportFile(path: string, data: Uint8Array) {
+  if (path.startsWith('content://')) return writeToAndroidDocument(path, data)
   await tauriWrite(path, data)
 }
 

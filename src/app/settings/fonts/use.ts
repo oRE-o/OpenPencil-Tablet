@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core'
+import { open } from '@tauri-apps/plugin-dialog'
 import { computed, ref } from 'vue'
 
 import type {
@@ -32,7 +34,7 @@ export interface FontSettingsActions {
   fontProviderSettings: { value: FontProviderSettings }
 }
 
-export type FontSettingsBusyAction = 'access' | 'download' | 'clear' | 'refresh'
+export type FontSettingsBusyAction = 'access' | 'download' | 'clear' | 'refresh' | 'import'
 
 const defaultActions: FontSettingsActions = {
   clearDownloadedFontCache,
@@ -88,6 +90,25 @@ export function useFontSettings(actions: FontSettingsActions = defaultActions) {
       accessState.value = actions.localFontAccessState()
     } finally {
       if (busyAction.value === 'refresh') busyAction.value = null
+    }
+  }
+
+  async function importTabletFonts() {
+    if (busyAction.value) return
+    busyAction.value = 'import'
+    status.value = ''
+    try {
+      const selected = await open({ multiple: true, filters: [] })
+      if (!selected?.length) return
+      const uris = typeof selected === 'string' ? [selected] : selected
+      const ready = await invoke<number>('import_tablet_fonts', { uris })
+      status.value = ready
+        ? fonts.value.tabletFontsReady({ ready, total: uris.length })
+        : fonts.value.tabletFontsFailed
+    } catch (error) {
+      if (!/cancel/i.test(String(error))) status.value = fonts.value.tabletFontsFailed
+    } finally {
+      busyAction.value = null
     }
   }
 
@@ -161,6 +182,7 @@ export function useFontSettings(actions: FontSettingsActions = defaultActions) {
     fontProviderSettings,
     clearCache,
     downloadFallbacks,
+    importTabletFonts,
     refreshSummary,
     requestAccess,
     setOnlineFontsEnabled,

@@ -101,7 +101,7 @@ export function createSaveActions({
 
   async function saveFigFileAs() {
     if (IS_TAURI) {
-      const path = await chooseTauriFigSavePath(state.documentKind)
+      const path = await chooseTauriFigSavePath(state.documentKind, state.documentName)
       if (!path) return false
       // Android's picker returns a document URI rather than a path: there is no path to
       // watch, and the name comes from the provider instead of from the string.

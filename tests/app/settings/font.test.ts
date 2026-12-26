@@ -4,6 +4,8 @@ import { DEFAULT_WEB_FONT_PROVIDER_SETTINGS } from '@open-pencil/core/text'
 
 import { useFontSettings, type FontSettingsActions } from '@/app/settings/fonts/use'
 
+import { clearTauriMocks, mockTauriIPC } from '#tests/helpers/tauri/mocks'
+
 function actions(overrides: Partial<FontSettingsActions> = {}): FontSettingsActions {
   let accessState: ReturnType<FontSettingsActions['localFontAccessState']> = 'prompt'
   return {
@@ -30,6 +32,24 @@ function actions(overrides: Partial<FontSettingsActions> = {}): FontSettingsActi
 }
 
 describe('useFontSettings', () => {
+  test('imports the selected Android fonts together, preserving document URIs', async () => {
+    const uris = ['content://provider/15', 'content://provider/16']
+    const requests: unknown[] = []
+    await mockTauriIPC((cmd, args) => {
+      if (cmd === 'plugin:dialog|open') return uris
+      requests.push({ cmd, args })
+      return 2
+    })
+    try {
+      const settings = useFontSettings(actions())
+      await settings.importTabletFonts()
+      expect(requests).toEqual([{ cmd: 'import_tablet_fonts', args: { uris } }])
+      expect(settings.busyAction.value).toBeNull()
+    } finally {
+      await clearTauriMocks()
+    }
+  })
+
   test('loads cache summary and formats labels', async () => {
     const settings = useFontSettings(actions())
 

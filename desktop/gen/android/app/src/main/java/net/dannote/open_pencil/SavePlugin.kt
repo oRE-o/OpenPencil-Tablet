@@ -42,9 +42,10 @@ class SavePlugin(private val activity: Activity) : Plugin(activity) {
       return
     }
 
-    val source = File(args.sourcePath)
-    if (!source.isFile) {
-      invoke.reject("source file not found: ${args.sourcePath}", null, null, null)
+    val source = File(args.sourcePath).canonicalFile
+    if (Uri.parse(args.uri).scheme != "content" || source.parentFile != activity.cacheDir.canonicalFile ||
+        !source.name.startsWith("openpencil-save-") || !source.isFile) {
+      invoke.reject("Invalid document or staging file", null, null, null)
       return
     }
 

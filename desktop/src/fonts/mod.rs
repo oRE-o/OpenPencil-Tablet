@@ -1,6 +1,8 @@
 //! Tauri commands that list system fonts and return their data to the canvas renderer.
 
 mod catalog;
+#[cfg(target_os = "android")]
+pub mod tablet;
 #[cfg(target_os = "macos")]
 mod macos;
 mod names;

@@ -11,7 +11,7 @@ import { useMessages } from '@open-pencil/vue/i18n'
 
 import { DEFAULT_ONLINE_FONTS } from '@/app/editor/fonts'
 import { useFontSettings } from '@/app/settings/fonts/use'
-import { isTauri } from '@/app/tauri/env'
+import { isAndroid, isTauri } from '@/app/tauri/env'
 import SettingsGroup from '@/components/settings/layout/SettingsGroup.vue'
 import SettingsPage from '@/components/settings/layout/SettingsPage.vue'
 import SettingsRow from '@/components/settings/layout/SettingsRow.vue'
@@ -27,6 +27,7 @@ const fonts = useMessages('fonts')
 const common = useMessages('common')
 /** Only the desktop app downloads fonts to disk; the browser leaves caching to itself. */
 const desktop = isTauri()
+const tablet = desktop && isAndroid()
 const {
   accessState,
   accessStateLabel,
@@ -40,6 +41,7 @@ const {
   fontProviderSettings,
   clearCache,
   downloadFallbacks,
+  importTabletFonts,
   refreshSummary,
   requestAccess,
   setFontProviderEnabled,
@@ -63,6 +65,17 @@ onMounted(() => {
           desktop ? fonts.settingsDesktopDescription : fonts.settingsBrowserDescription
         }}</template>
         <SettingsGroup>
+          <SettingsRow v-if="tablet" :label="fonts.tabletFonts" :description="fonts.tabletFontsHint">
+            <AppButton
+              variant="outline"
+              :loading="busyAction === 'import'"
+              :disabled="busyAction !== null"
+              @click="importTabletFonts"
+            >
+              {{ fonts.tabletFontsAdd }}
+            </AppButton>
+          </SettingsRow>
+          <p v-if="tablet && status" role="status" class="text-xs text-muted">{{ status }}</p>
           <SettingsRow
             :label="fonts.systemFontAccess"
             :description="
@@ -165,7 +178,7 @@ onMounted(() => {
         </SettingsGroup>
       </SettingsSection>
 
-      <p v-if="status" role="status" class="text-2xs leading-relaxed text-muted">
+      <p v-if="!tablet && status" role="status" class="text-2xs leading-relaxed text-muted">
         {{ status }}
       </p>
     </div>

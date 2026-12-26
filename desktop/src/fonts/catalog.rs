@@ -37,10 +37,13 @@ pub struct ListedElsewhere {
 static CATALOG: OnceLock<Mutex<Catalog>> = OnceLock::new();
 
 fn system_collection() -> Collection {
-    Collection::new(CollectionOptions {
+    let collection = Collection::new(CollectionOptions {
         shared: false,
         system_fonts: true,
-    })
+    });
+    #[cfg(target_os = "android")]
+    let collection = super::tablet::add_local_fonts(collection);
+    collection
 }
 
 fn with_catalog<T>(f: impl FnOnce(&mut Catalog) -> T) -> T {

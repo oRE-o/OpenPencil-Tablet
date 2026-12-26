@@ -2,6 +2,11 @@ import { count, params } from '@nanostores/i18n'
 
 export const fontsMessageDefaults = {
   settingsTitle: 'Font settings',
+  tabletFonts: 'Offline fonts',
+  tabletFontsHint: 'Select TTF or OTF files up to 32 MB each. Copies stay in this app.',
+  tabletFontsAdd: 'Add fonts',
+  tabletFontsReady: params('Available offline: {ready} of {total} selected files.'),
+  tabletFontsFailed: 'Could not import fonts. Choose TTF or OTF files from this device.',
   issueFound: '1 font face is unavailable or substituted',
   issuesFound: params('{count} font faces are unavailable or substituted'),
   selectAffectedLayers: 'Select layers',

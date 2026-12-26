@@ -23,6 +23,14 @@
     "clipboard-manager:allow-write-text",
     "fs:deny-default",
     {
+      "identifier": "fs:scope",
+      "deny": [
+        { "path": "$APPDATA/files/credentials" },
+        { "path": "$APPDATA/files/credentials/**" },
+        { "path": "$APPDATA/files/tablet-fonts/**" }
+      ]
+    },
+    {
       "identifier": "fs:allow-read-file",
       "allow": [{ "path": "**" }]
     },
