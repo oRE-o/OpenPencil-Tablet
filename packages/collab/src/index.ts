@@ -1,7 +1,8 @@
 export type { CollabEditor, CollabEditorEvents } from './editor'
 export { bindDocumentSync, roomDocumentData, type YDocumentData } from './document/sync'
-export { bindCollabGraphEvents, createYjsGraphSync, registerYjsObservers } from './graph-sync'
-export { decodeNodeFromYjs, syncEncodedNodeToYMap } from './node-codec'
+export { bindCollabGraphEvents, createYjsGraphSync } from './graph-sync'
+export { registerYjsObservers } from './remote-changes'
+export { decodeNodeFromYjs, syncEncodedNodeToYMap } from './node/codec'
 export type { YRecords } from './records'
 export { trackRoomSaves, type EditCounts, type RoomSaves } from './saves'
 export {

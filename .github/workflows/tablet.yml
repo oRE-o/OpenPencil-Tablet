@@ -36,9 +36,9 @@ jobs:
           packages: 'true'
           cache-scope: tablet
       - name: Check the Android document picker and writer
-        run: bun test tests/app/document/export/files.test.ts && bun test tests/app/document/io/android-write.test.ts
+        run: bun test tests/app/shell/menu/files/tauri.test.ts && bun test tests/app/document/export/files.test.ts && bun test tests/app/document/io/android-write.test.ts
       - name: Check offline font selection
-        run: bun test tests/app/settings/font.test.ts
+        run: bun test tests/app/settings/fonts/use.test.ts
       - name: Generate editor assets
         run: bun run generate:icons --target desktop && bun run generate:tauri-menu
       - name: Bundle the offline editor

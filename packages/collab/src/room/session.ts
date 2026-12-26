@@ -5,8 +5,9 @@ import { isAbortError } from '@open-pencil/std/errors'
 
 import { bindDocumentSync, roomDocumentData } from '../document/sync'
 import type { CollabEditor } from '../editor'
-import { bindCollabGraphEvents, createYjsGraphSync, registerYjsObservers } from '../graph-sync'
+import { bindCollabGraphEvents, createYjsGraphSync } from '../graph-sync'
 import type { YRecords } from '../records'
+import { registerYjsObservers } from '../remote-changes'
 import { trackRoomSaves, type RoomSaves } from '../saves'
 import {
   readRoomName,
@@ -244,8 +245,12 @@ export function openCollabRoom({
       suppressGraphSync = value
     },
     applyYjsToGraph: (events) => {
-      adopt(() => sync.applyYjsToGraph(events))
+      let legacy = false
+      adopt(() => {
+        legacy = sync.applyYjsToGraph(events)
+      })
       refreshDocument()
+      return legacy
     }
   })
   meta.observe(refreshDocument)
@@ -282,7 +287,25 @@ export function openCollabRoom({
     getYdoc: () => (disposed ? null : ydoc),
     getYnodes: () => (disposed ? null : ynodes),
     getSuppressGraphSync: () => suppressGraphSync,
-    syncLocalEdit: sync.syncLocalEdit
+    syncLocalEdit: sync.syncLocalEdit,
+    syncFileLoad: (load) => {
+      const settled: { outcome: ReturnType<typeof sync.settleLoad> } = { outcome: null }
+      suppressGraphSync = true
+      try {
+        // The room's copy is no edit in progress here, such as an agent's that awaits a call.
+        editor.graph.applyPeerChangesDuring(() =>
+          adopt(() => {
+            settled.outcome = sync.settleLoad(load)
+          })
+        )
+      } finally {
+        suppressGraphSync = false
+      }
+      if (!settled.outcome) return
+      sync.syncLoadedInstances(settled.outcome)
+      // A read-only peer settles the load for itself and sends none of it.
+      if (!editor.isReadOnly()) sync.sendLoad(settled.outcome)
+    }
   })
 
   return {

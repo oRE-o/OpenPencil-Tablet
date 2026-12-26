@@ -8,10 +8,11 @@ import {
   type SceneNode,
   type Stroke
 } from '@open-pencil/scene-graph'
+import { blurReach, shadowReach } from '@open-pencil/scene-graph/blur'
 import { getWorldMatrix } from '@open-pencil/scene-graph/coordinate'
-import { blurReach, shadowReach } from '@open-pencil/scene-graph/geometry'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import type { Vector } from '@open-pencil/scene-graph/primitives'
+import { pixelLength } from '@open-pencil/scene-graph/text'
 import { maxOf, minOf } from '@open-pencil/std/arrays'
 import { expectDefined } from '@open-pencil/test-support/assert'
 
@@ -144,6 +145,31 @@ describe('content bounds', () => {
     graph.createNode('RECTANGLE', frame.id, { x: 120, width: 40, height: 10, visible: false })
 
     close(computeContentBounds(graph, [frame.id]), { minX: 0, minY: 0, maxX: 100, maxY: 100 })
+  })
+
+  test('leave out a page-level layer placed at NaN', () => {
+    const { graph, pageId } = emptyPage()
+    const kept = graph.createNode('RECTANGLE', pageId, { x: 100, y: 200, width: 50, height: 60 })
+    const broken = graph.createNode('RECTANGLE', pageId, { x: 0, y: 0, width: 10, height: 10 })
+    graph.updateNode(broken.id, { x: Number.NaN })
+
+    expect(computeContentBounds(graph, [kept.id, broken.id])).toEqual(plain)
+    expect(computeContentBounds(graph, [broken.id])).toBeNull()
+  })
+
+  test('keep the children of a container whose own size is NaN', () => {
+    const { graph, pageId } = emptyPage()
+    const frame = graph.createNode('FRAME', pageId, {
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      clipsContent: false
+    })
+    graph.createNode('RECTANGLE', frame.id, { x: 100, y: 200, width: 50, height: 60 })
+    graph.updateNode(frame.id, { width: Number.NaN })
+
+    expect(computeContentBounds(graph, [frame.id])).toEqual(plain)
   })
 
   test('nothing visible has no bounds', () => {
@@ -364,8 +390,8 @@ describe('text past its box', () => {
       height: 23,
       fontSize: 32,
       textDecoration: 'UNDERLINE',
-      textUnderlineOffset: 5,
-      textDecorationThickness: 2
+      textUnderlineOffset: pixelLength(5),
+      textDecorationThickness: pixelLength(2)
     })
     expect(normal.maxY).toBe(43)
     expect(decorated.maxY).toBeCloseTo(61.2, 6)

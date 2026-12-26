@@ -1,3 +1,4 @@
+import { isAbortError } from '@open-pencil/std/errors'
 import { messageStores } from '@open-pencil/vue/i18n'
 
 import { downloadBlob } from '@/app/document/io/browser'
@@ -13,7 +14,10 @@ import { rememberRecentFile } from '@/app/recent-files'
 import { isAndroid } from '@/app/tauri/env'
 import { IS_TAURI } from '@/constants'
 
-type SaveActionsOptions = Omit<DocumentSourceAccess, 'getSavedVersion'> & {
+type SaveActionsOptions = Omit<
+  DocumentSourceAccess,
+  'getSavedVersion' | 'getSourceModified' | 'setSourceModified'
+> & {
   state: NamedDocumentState
   /** The document's content revision, recorded as the saved version. */
   version: () => number
@@ -24,6 +28,8 @@ type SaveActionsOptions = Omit<DocumentSourceAccess, 'getSavedVersion'> & {
   buildCover?: (draw: StorageCoverDrawer) => Uint8Array | null
   onWriteSuccess?: (version: number) => void | Promise<void>
   onDownloadSuccess?: (version: number) => void | Promise<void>
+  /** After Save As writes the document to a new file, which it now saves to. */
+  onSavedToNewFile?: () => void
 }
 
 export function createSaveActions({
@@ -38,6 +44,8 @@ export function createSaveActions({
   setDownloadName,
   getStorageBinding,
   setStorageBinding,
+  getDocumentKeeper,
+  setDocumentKeeper,
   hasWritableSource,
   setSourceIdentity,
   setSavedVersion,
@@ -45,13 +53,16 @@ export function createSaveActions({
   startWatchingFile,
   buildCover,
   onWriteSuccess,
-  onDownloadSuccess
+  onDownloadSuccess,
+  onSavedToNewFile
 }: SaveActionsOptions) {
   const writeFile = createDocumentWriter({
     state,
     getFilePath,
     getFileHandle,
     getStorageBinding,
+    getDocumentKeeper,
+    getDownloadName,
     setSavedVersion,
     setLastWriteTime,
     buildCover,
@@ -101,7 +112,7 @@ export function createSaveActions({
 
   async function saveFigFileAs() {
     if (IS_TAURI) {
-      const path = await chooseTauriFigSavePath(state.documentKind, state.documentName)
+      const path = await chooseTauriFigSavePath(state.documentName, state.documentKind)
       if (!path) return false
       // Android's picker returns a document URI rather than a path: there is no path to
       // watch, and the name comes from the provider instead of from the string.
@@ -110,6 +121,7 @@ export function createSaveActions({
         filePath: getFilePath(),
         fileHandle: getFileHandle(),
         storageBinding: getStorageBinding(),
+        keeper: getDocumentKeeper(),
         downloadName: getDownloadName(),
         documentName: state.documentName
       }
@@ -118,12 +130,14 @@ export function createSaveActions({
       // writing there, so the target is put back the way it was.
       const restore = () => {
         setStorageBinding(previous.storageBinding)
+        setDocumentKeeper(previous.keeper)
         setFileHandle(previous.fileHandle)
         setFilePath(previous.filePath)
         setDownloadName(previous.downloadName)
         state.documentName = previous.documentName
       }
       setStorageBinding(null)
+      setDocumentKeeper(null)
       setFilePath(path)
       setFileHandle(null)
       if (isDocumentURI) {
@@ -149,6 +163,7 @@ export function createSaveActions({
         if (!isDocumentURI) {
           rememberRecentFile(path, state.documentKind)
           startWatchingFile()
+          onSavedToNewFile?.()
         }
         return true
       } catch (error) {
@@ -157,10 +172,17 @@ export function createSaveActions({
       }
     }
 
-    // The picker helper returns null when the browser has no File System Access API.
-    const handle = await chooseBrowserFigSaveHandle(state.documentKind)
+    // A missing picker falls back to downloading. Cancelling a picker ends the save.
+    let handle: FileSystemFileHandle | null
+    try {
+      handle = await chooseBrowserFigSaveHandle(state.documentName, state.documentKind)
+    } catch (error) {
+      if (isAbortError(error)) return false
+      throw error
+    }
     if (handle) {
       setStorageBinding(null)
+      setDocumentKeeper(null)
       setFileHandle(handle)
       setFilePath(null)
       state.documentName = documentNameFromFigPath(handle.name)
@@ -169,7 +191,10 @@ export function createSaveActions({
           const { stream, version } = await buildVersionedFigStream()
           return writeFile(progress.track(stream), version)
         })
-        if (wrote) setSourceIdentity({ handle, path: null })
+        if (wrote) {
+          setSourceIdentity({ handle, path: null })
+          onSavedToNewFile?.()
+        }
         startWatchingFile()
         return wrote
       } catch (error) {
@@ -185,7 +210,7 @@ export function createSaveActions({
 
     const filename = prompt(
       messageStores.files.get().saveAsPrompt,
-      getDownloadName() ?? documentFileName('Untitled', state.documentKind)
+      getDownloadName() ?? documentFileName(state.documentName, state.documentKind)
     )
     if (!filename) return false
     return downloadBuilt(filename)
@@ -198,6 +223,7 @@ export function createSaveActions({
   /** A download builds its stream only once the person has chosen the name. */
   async function downloadBuilt(filename: string): Promise<boolean> {
     setStorageBinding(null)
+    setDocumentKeeper(null)
     setDownloadName(filename)
     // Named first, as the other targets are, so the archive's meta.json records the new name.
     state.documentName = documentNameFromFigPath(filename)

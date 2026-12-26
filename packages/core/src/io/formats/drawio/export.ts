@@ -1,4 +1,5 @@
 import { escapeText } from 'entities'
+import { pick } from 'es-toolkit/object'
 import { fromUint8Array } from 'js-base64'
 
 import type {
@@ -24,12 +25,14 @@ import {
   stickySublayers
 } from '@open-pencil/scene-graph/generated'
 import Matrix from '@open-pencil/scene-graph/matrix'
+import { isDrawnPaint } from '@open-pencil/scene-graph/paints'
 import type { Vector } from '@open-pencil/scene-graph/primitives'
 import { styleRunPieces } from '@open-pencil/scene-graph/text'
 
 import { computeContentBounds } from '#core/io/formats/raster'
 import { renderNodesToSVG, type ExportEffectWarning } from '#core/io/formats/svg'
 import type { SVGBooleanOutlines } from '#core/io/formats/svg/boolean/outline'
+import type { SVGTextStrokes } from '#core/io/formats/svg/strokes'
 
 import { droppedEffectWarnings } from './effects'
 import { DEFAULT_FONT_FAMILY } from './paint'
@@ -49,7 +52,7 @@ function style(names: string[], values: Record<string, string | undefined>): Dra
 
 /** A layer's first visible solid fill, or the first stop of a gradient, as draw.io's colour. */
 function fillColor(node: SceneNode): string {
-  const fill = node.fills.find((paint) => paint.visible)
+  const fill = node.fills.find(isDrawnPaint)
   if (!fill) return 'none'
   if (fill.type === 'SOLID') return colorToHex(fill.color)
   const stop = fill.gradientStops?.at(0)
@@ -58,7 +61,7 @@ function fillColor(node: SceneNode): string {
 
 /** A layer's fill, outline, dash, and opacity as style pairs. */
 function paintValues(node: SceneNode): Record<string, string | undefined> {
-  const stroke = node.strokes.find((paint) => paint.visible)
+  const stroke = node.strokes.find(isDrawnPaint)
   const weight = stroke?.weight ?? node.strokeWeight
   const dash = stroke?.dashPattern ?? node.dashPattern
   return {
@@ -130,7 +133,7 @@ function labelHTML(text: SceneNode): string {
 
 /** A connector line's colour, width, and dash as an edge's style pairs. */
 function lineValues(line: SceneNode): Record<string, string | undefined> {
-  const stroke = line.strokes.find((paint) => paint.visible)
+  const stroke = line.strokes.find(isDrawnPaint)
   const weight = stroke?.weight ?? 1
   const dash = stroke?.dashPattern ?? []
   return {
@@ -414,8 +417,12 @@ class PageWriter {
 
   /** A layer draw.io has no cell for, drawn as the SVG image it exports as, where it covers. */
   private picture(node: SceneNode, parent: string) {
-    const { onWarning, booleanOutlines } = this.options
-    const svg = renderNodesToSVG(this.graph, this.pageId, [node.id], { onWarning, booleanOutlines })
+    const svg = renderNodesToSVG(
+      this.graph,
+      this.pageId,
+      [node.id],
+      pick(this.options, ['onWarning', 'booleanOutlines', 'textStrokes'])
+    )
     if (!svg) return
     const data = fromUint8Array(new TextEncoder().encode(svg))
     this.push(node, parent, {
@@ -550,6 +557,8 @@ export interface DrawIOExportOptions {
   onWarning?: (warning: ExportEffectWarning) => void
   /** Boolean operations drawn as SVG images as the canvas combines them, else from saved geometry. */
   booleanOutlines?: SVGBooleanOutlines
+  /** Text strokes in those images where the canvas draws them, else from saved geometry. */
+  textStrokes?: SVGTextStrokes
 }
 
 /**

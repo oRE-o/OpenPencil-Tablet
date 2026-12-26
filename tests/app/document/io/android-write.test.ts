@@ -77,6 +77,8 @@ function writerFor(filePath: string, onSuccess = mock(async () => undefined)) {
     getFilePath: () => filePath,
     getFileHandle: () => null,
     getStorageBinding: () => null,
+    getDocumentKeeper: () => null,
+    getDownloadName: () => null,
     setSavedVersion: mock(() => undefined),
     setLastWriteTime: mock(() => undefined),
     onWriteSuccess: onSuccess

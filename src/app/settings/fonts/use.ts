@@ -19,7 +19,11 @@ import {
   requestLocalFontAccess,
   type FontProviderSettings
 } from '@/app/editor/fonts'
-import type { DownloadedFontCacheSummary } from '@/app/editor/fonts/cache'
+import {
+  downloadedFontsKept,
+  keepDownloadedFonts,
+  type DownloadedFontCacheSummary
+} from '@/app/editor/fonts/cache'
 import { useDateFormat } from '@/app/i18n/date'
 
 type FontCacheSummary = DownloadedFontCacheSummary
@@ -27,6 +31,9 @@ type FontCacheSummary = DownloadedFontCacheSummary
 export interface FontSettingsActions {
   clearDownloadedFontCache: () => Promise<void>
   downloadedFontCacheSummary: () => Promise<FontCacheSummary>
+  /** Whether the browser keeps downloaded fonts; null where it cannot be asked. */
+  downloadedFontsKept: () => Promise<boolean | null>
+  keepDownloadedFonts: () => Promise<boolean>
   localFontAccessState: () => LocalFontAccessState
   predownloadFallbackFonts: () => Promise<unknown>
   requestLocalFontAccess: () => Promise<string[] | FontFamilyOption[]>
@@ -34,11 +41,13 @@ export interface FontSettingsActions {
   fontProviderSettings: { value: FontProviderSettings }
 }
 
-export type FontSettingsBusyAction = 'access' | 'download' | 'clear' | 'refresh' | 'import'
+export type FontSettingsBusyAction = 'access' | 'download' | 'clear' | 'refresh' | 'keep' | 'import'
 
 const defaultActions: FontSettingsActions = {
   clearDownloadedFontCache,
   downloadedFontCacheSummary,
+  downloadedFontsKept,
+  keepDownloadedFonts,
   localFontAccessState,
   predownloadFallbackFonts,
   requestLocalFontAccess,
@@ -53,6 +62,7 @@ export function useFontSettings(actions: FontSettingsActions = defaultActions) {
   const cacheCount = ref(0)
   const cacheByteLength = ref(0)
   const cacheUpdatedAt = ref<number | null>(null)
+  const fontsKept = ref<boolean | null>(null)
   const accessState = ref(actions.localFontAccessState())
   const busyAction = ref<FontSettingsBusyAction | null>(null)
   const status = ref('')
@@ -87,6 +97,7 @@ export function useFontSettings(actions: FontSettingsActions = defaultActions) {
       cacheCount.value = summary.count
       cacheByteLength.value = summary.byteLength
       cacheUpdatedAt.value = summary.updatedAt
+      fontsKept.value = await actions.downloadedFontsKept()
       accessState.value = actions.localFontAccessState()
     } finally {
       if (busyAction.value === 'refresh') busyAction.value = null
@@ -155,6 +166,20 @@ export function useFontSettings(actions: FontSettingsActions = defaultActions) {
     }
   }
 
+  /** Asks the browser to keep downloaded fonts; only the user's own click asks, as Firefox prompts. */
+  async function keepFonts() {
+    busyAction.value = 'keep'
+    status.value = ''
+    try {
+      fontsKept.value = await actions.keepDownloadedFonts()
+      if (!fontsKept.value) status.value = fonts.value.downloadedFontsKeepRefused
+    } catch {
+      status.value = fonts.value.downloadedFontsKeepRefused
+    } finally {
+      busyAction.value = null
+    }
+  }
+
   async function clearCache() {
     busyAction.value = 'clear'
     status.value = ''
@@ -177,12 +202,14 @@ export function useFontSettings(actions: FontSettingsActions = defaultActions) {
     cacheCount,
     cacheSize,
     cacheUpdatedLabel,
+    fontsKept,
     status,
     onlineFontsEnabled,
     fontProviderSettings,
     clearCache,
     downloadFallbacks,
     importTabletFonts,
+    keepFonts,
     refreshSummary,
     requestAccess,
     setOnlineFontsEnabled,

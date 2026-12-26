@@ -8,17 +8,27 @@ export const fontsMessageDefaults = {
   tabletFontsReady: params('Available offline: {ready} of {total} selected files.'),
   tabletFontsFailed: 'Could not import fonts. Choose TTF or OTF files from this device.',
   issueFound: '1 font face is unavailable or substituted',
-  issuesFound: params('{count} font faces are unavailable or substituted'),
+  issuesFound: count({
+    one: '{count} font face is unavailable or substituted',
+    many: '{count} font faces are unavailable or substituted'
+  }),
   selectAffectedLayers: 'Select layers',
   retry: 'Retry fonts',
   retrying: 'Retrying…',
   expandIssues: 'Show font issues',
   collapseIssues: 'Hide font issues',
   noSubstitute: 'no substitute available',
+  savedIssueFound: '1 missing font face still draws as saved',
+  savedIssuesFound: count({
+    one: '{count} missing font face still draws as saved',
+    many: '{count} missing font faces still draw as saved'
+  }),
+  drawsAsSaved: params('looks as saved; edits switch to {family}'),
+  drawsAsSavedNoSubstitute: 'looks as saved; edits have no substitute',
   unsupportedFormatShort: 'unsupported format',
   unsupportedFormat: 'Installed, but in a format OpenPencil can’t draw yet',
   affectedLayer: '1 affected layer',
-  affectedLayerCount: params('{count} affected layers'),
+  affectedLayerCount: count({ one: '{count} affected layer', many: '{count} affected layers' }),
   settingsDesktopDescription:
     'Access system fonts, online providers, fallback packs, and cached downloads.',
   settingsBrowserDescription:
@@ -47,5 +57,11 @@ export const fontsMessageDefaults = {
   fallbackDownloadFailed: 'Could not download fallback fonts.',
   downloadedFontCacheCleared: 'Downloaded font cache cleared.',
   downloadedFontCacheClearFailed: 'Could not clear downloaded font cache.',
-  clearCache: 'Clear cache'
+  clearCache: 'Clear cache',
+  keepDownloadedFonts: 'Keep downloaded fonts',
+  keepDownloadedFontsDescription:
+    'Ask the browser not to remove them when storage runs low. Some browsers ask you first.',
+  keep: 'Keep',
+  downloadedFontsKept: 'Kept',
+  downloadedFontsKeepRefused: 'The browser may still remove downloaded fonts when storage runs low.'
 } as const

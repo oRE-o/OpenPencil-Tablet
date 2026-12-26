@@ -1,4 +1,10 @@
-import type { DailyGrowth, MetricsQuery, MetricsSnapshot, RankedCount } from '#feedback/contract'
+import {
+  type DailyGrowth,
+  type MetricsQuery,
+  type MetricsSnapshot,
+  PING_STEPS,
+  type RankedCount
+} from '#feedback/contract'
 import { eachDay, utcDayOf, utcDayOfTimestamp } from '#feedback/days'
 import { createFeedbackDatabase, type FeedbackDatabase } from '#feedback/db'
 import type { FeedbackBindings, FeedbackServices } from '#feedback/env'
@@ -6,7 +12,10 @@ import { type CalendarDate, minDate, parseDate, toZoned } from '@internationaliz
 import { countBy, groupBy, maxBy, omit, partition, sumBy } from 'es-toolkit'
 import type { Kysely } from 'kysely'
 
+import { compareCodeUnits } from '@open-pencil/std/strings'
+
 import { installs } from './installs'
+import { npmDownloads } from './npm'
 import { fetchUsage } from './posthog'
 
 /** How many entries a ranking keeps. */
@@ -59,7 +68,7 @@ async function pings(
     .selectFrom('usagePings')
     .where('day', '>=', range.start)
     .where('day', '<=', range.end)
-  const [byDay, byPlatform, byVersion, versions, counted] = await Promise.all([
+  const [byDay, byPlatform, byVersion, versions, counted, byAnswer] = await Promise.all([
     inRange
       .select(['day', 'stepped', (eb) => eb.fn.sum<number>('count').as('pings')])
       .groupBy(['day', 'stepped'])
@@ -78,7 +87,12 @@ async function pings(
       .select(['version', (eb) => eb.fn.min<string>('day').as('firstDay')])
       .groupBy('version')
       .execute(),
-    installs(db, end, days)
+    installs(db, end, days),
+    inRange
+      .select(['day', 'usageStats', (eb) => eb.fn.sum<number>('count').as('pings')])
+      .where('stepped', '=', 1)
+      .groupBy(['day', 'usageStats'])
+      .execute()
   ])
   const latest = newestStable(versions.map((row) => row.version)) ?? null
   const uncheckedOn = (day: string) =>
@@ -90,6 +104,8 @@ async function pings(
     const day = counted.byApp[app]?.at(index)
     return day ? day.new + day.returning : 0
   }
+  const answered = (day: string, answer: string) =>
+    Number(byAnswer.find((row) => row.day === day && row.usageStats === answer)?.pings ?? 0)
   const platforms = Object.entries(groupBy(byPlatform, (row) => row.platform)).map(
     ([os, rows]) => ({
       os,
@@ -103,7 +119,17 @@ async function pings(
       desktop: installsOf('desktop', index),
       web: installsOf('web', index)
     })),
+    sharing: days.map((day) => ({
+      day,
+      granted: answered(day, 'granted'),
+      denied: answered(day, 'denied'),
+      unset: answered(day, 'unset')
+    })),
     installs: counted.total.map((day) => ({ ...day, unchecked: uncheckedOn(day.day) })),
+    stepEntries: {
+      since: counted.entries.since,
+      apps: counted.entries.apps.toSorted((a, b) => compareCodeUnits(a.app, b.app))
+    },
     platforms: platforms.toSorted((a, b) => b.desktop + b.web - (a.desktop + a.web)),
     versions: {
       latest,
@@ -127,18 +153,27 @@ async function pings(
           stableParts(row.version) && row.firstDay >= range.start && row.firstDay <= range.end
       )
       .map((row) => ({ day: row.firstDay, version: row.version }))
-      .toSorted((a, b) => a.day.localeCompare(b.day))
+      .toSorted((a, b) => compareCodeUnits(a.day, b.day))
   }
 }
 
 async function networks(db: Kysely<FeedbackDatabase>, range: MetricsQuery) {
-  const rows = await db
-    .selectFrom('pingNetworks')
-    .select(['asn', 'app', 'name', (eb) => eb.fn.sum<number>('count').as('pings')])
-    .where('day', '>=', range.start)
-    .where('day', '<=', range.end)
-    .groupBy(['asn', 'app', 'name'])
-    .execute()
+  const [rows, firstStepped] = await Promise.all([
+    db
+      .selectFrom('pingNetworks')
+      .select(['asn', 'app', 'name', 'step', (eb) => eb.fn.sum<number>('count').as('pings')])
+      .where('day', '>=', range.start)
+      .where('day', '<=', range.end)
+      .groupBy(['asn', 'app', 'name', 'step'])
+      .execute(),
+    db
+      .selectFrom('pingNetworks')
+      .select((eb) => eb.fn.min<string>('day').as('day'))
+      .where('step', 'is not', null)
+      .executeTakeFirst()
+  ])
+  const pingsWhere = (network: typeof rows, matches: (row: (typeof rows)[number]) => boolean) =>
+    sumBy(network, (row) => (matches(row) ? Number(row.pings) : 0))
   const ranked = Object.values(groupBy(rows, (row) => String(row.asn)))
     .map((network) => ({
       asn: network[0]?.asn ?? 0,
@@ -154,11 +189,17 @@ async function networks(db: Kysely<FeedbackDatabase>, range: MetricsQuery) {
           ),
           (wording) => sumBy(wording, (row) => Number(row.pings))
         )?.[0]?.name ?? '',
-      desktop: sumBy(network, (row) => (row.app === 'desktop' ? Number(row.pings) : 0)),
-      web: sumBy(network, (row) => (row.app === 'web' ? Number(row.pings) : 0))
+      desktop: pingsWhere(network, (row) => row.app === 'desktop'),
+      web: pingsWhere(network, (row) => row.app === 'web'),
+      new: pingsWhere(network, (row) => row.step === PING_STEPS[0]),
+      unchecked: pingsWhere(network, (row) => row.step === '')
     }))
     .toSorted((a, b) => b.desktop + b.web - (a.desktop + a.web))
-  return { total: sumBy(rows, (row) => Number(row.pings)), top: ranked.slice(0, TOP) }
+  return {
+    total: sumBy(rows, (row) => Number(row.pings)),
+    stepsSince: firstStepped?.day ?? null,
+    top: ranked.slice(0, TOP)
+  }
 }
 
 async function site(
@@ -266,7 +307,7 @@ async function github(
   const lastDay = [...installerTotals.keys()].toSorted().at(-1)
   const latestTag = newestStable(installers.map((row) => row.tag.replace(/^v/, '')))
   const starTotals = new Map(stars.map((row) => [row.day, row.stars]))
-  const lastStars = stars.toSorted((a, b) => a.day.localeCompare(b.day)).at(-1)
+  const lastStars = stars.toSorted((a, b) => compareCodeUnits(a.day, b.day)).at(-1)
   return {
     stars: { total: lastStars?.stars ?? null, daily: dailyGrowth(days, starTotals) },
     downloads: {
@@ -376,7 +417,7 @@ function contributors(
     )
   ).flatMap((pulls) => {
     // ISO timestamps sort in time order.
-    const first = pulls.toSorted((a, b) => a.mergedAt.localeCompare(b.mergedAt)).at(0)
+    const first = pulls.toSorted((a, b) => compareCodeUnits(a.mergedAt, b.mergedAt)).at(0)
     return first
       ? [
           {
@@ -507,20 +548,21 @@ export async function buildSnapshot(
 ): Promise<MetricsSnapshot> {
   const now = services.now()
   const today = utcDayOf(now)
-  const end = minDate(parseDate(query.end), today) ?? today
+  const end = minDate(parseDate(query.end), today)
   const range = { start: query.start, end: end.toString() }
   const days = eachDay(parseDate(range.start), end).map(String)
   // Visits and the issue mirror are recorded once a day has ended, so today never has any.
   const finished = days.filter((day) => parseDate(day).compare(today) < 0)
   const db = createFeedbackDatabase(env.DB)
-  const [earliest, pinged, byNetwork, visited, repository, cloud, usage] = await Promise.all([
+  const [earliest, pinged, byNetwork, visited, repository, cloud, npm, usage] = await Promise.all([
     firstDay(db),
     pings(db, range, days, end),
     networks(db, range),
     site(db, env, range, finished),
     github(db, range, days, finished),
     cloudUsage(db, range, finished),
-    fetchUsage(env, services, range).catch((error: unknown) => {
+    npmDownloads(db, range, finished),
+    fetchUsage(env, services, range, today.subtract({ days: 1 })).catch((error: unknown) => {
       console.warn('PostHog usage unavailable', { error: String(error) })
       return null
     })
@@ -535,6 +577,7 @@ export async function buildSnapshot(
     ...visited,
     github: repository,
     cloud,
+    npm,
     usage
   }
 }

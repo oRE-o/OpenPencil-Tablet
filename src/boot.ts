@@ -18,7 +18,6 @@ import { announceViteReloads } from '@/app/shell/reload/vite'
 import { observeBootErrors } from '@/app/shell/support/boot'
 import { reportBootFailure } from '@/app/shell/support/gate'
 import { toast } from '@/app/shell/ui'
-import { stopLeftoverAgentChildren } from '@/app/tauri/children'
 import { isAndroid } from '@/app/tauri/env'
 import { IS_TAURI } from '@/constants'
 
@@ -37,8 +36,6 @@ export async function boot(): Promise<void> {
     // which the Android WebView bridge does not support. On Android the core library compresses
     // the canvas in a worker instead, producing the same archive without the native round-trip.
     if (!isAndroid()) installNativeFigArchives()
-    // Before anything else starts a process, so a pid it stops can only be a leftover.
-    void stopLeftoverAgentChildren()
   }
   announceViteReloads()
   preloadCanvasKit()

@@ -33,7 +33,7 @@ fn copy_font(app: &AppHandle, directory: &Path, uri: &str) -> Result<(), String>
     let file = app.fs().open(FilePath::Url(url), options).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_BYTES || read_fonts::FontRef::new(&bytes).is_err() {
+    if bytes.len() as u64 > MAX_BYTES || !(bytes.starts_with(b"OTTO") || bytes.starts_with(&[0, 1, 0, 0])) {
         return Err("Invalid or oversized font".into());
     }
 

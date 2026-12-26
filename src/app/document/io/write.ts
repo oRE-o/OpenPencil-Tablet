@@ -7,11 +7,12 @@ import {
   rename,
   writeFile as tauriWrite
 } from '@tauri-apps/plugin-fs'
+import * as v from 'valibot'
 
 import { createMutex } from '@open-pencil/std/async'
-import { randomHex } from '@open-pencil/std/random'
 
 import { describeDiagnosticError, recordDocumentFailure } from '@/app/diagnostics'
+import type { DocumentKeeper } from '@/app/document/io/types'
 import { storageLocationOf } from '@/app/integrations/storage/location'
 import { storageCoverDrawer } from '@/app/integrations/storage/providers'
 import type { StorageCoverDrawer, StorageDocumentBinding } from '@/app/integrations/storage/types'
@@ -89,6 +90,9 @@ type DocumentWriterOptions = {
   getFilePath: () => string | null
   getFileHandle: () => FileSystemFileHandle | null
   getStorageBinding: () => StorageDocumentBinding | null
+  getDocumentKeeper: () => DocumentKeeper | null
+  /** The file name a keeper is handed. */
+  getDownloadName: () => string | null
   setSavedVersion: (version: number) => void
   setLastWriteTime: (time: number) => void
   /** Draws the cover storage shows of the document as it is saved, with the provider's `draw`. */
@@ -101,6 +105,8 @@ type DocumentWriterOptions = {
 /** Where a save goes, taken when it is asked for, so a later retarget does not redirect it. */
 interface WriteTarget {
   storage: StorageDocumentBinding | null
+  keeper: DocumentKeeper | null
+  fileName: string
   filePath: string | null
   fileHandle: FileSystemFileHandle | null
 }
@@ -139,9 +145,10 @@ async function writeTauriFile(path: string, stream: ReadableStream<Uint8Array>):
 
 /**
  * Writes `stream` beside `path` and moves it over `path` once it is complete, so a save that fails
- * partway leaves the file as it was. Each save has its own copy, without a leading dot, which the
- * fs scope would refuse (`desktop/AGENTS.md`). A symbolic link is written through instead, so it
- * keeps pointing at its target, as a save always did.
+ * partway leaves the file as it was. The editor reaches only files it was given, so the desktop
+ * app names and allows each save's copy, beside a document it was given (`allow_save_partial`). A
+ * symbolic link is written through instead, so it keeps pointing at its target, as a save always
+ * did.
  * @returns whether the file was replaced rather than written in place.
  */
 async function saveTauriFile(path: string, stream: ReadableStream<Uint8Array>): Promise<boolean> {
@@ -149,7 +156,7 @@ async function saveTauriFile(path: string, stream: ReadableStream<Uint8Array>): 
     await writeTauriFile(path, stream)
     return false
   }
-  const partial = `${path}.${randomHex(8)}.saving`
+  const partial = v.parse(v.string(), await invoke<unknown>('allow_save_partial', { path }))
   try {
     await writeTauriFile(partial, stream)
     await rename(partial, path)
@@ -165,6 +172,8 @@ export function createDocumentWriter({
   getFilePath,
   getFileHandle,
   getStorageBinding,
+  getDocumentKeeper,
+  getDownloadName,
   setSavedVersion,
   setLastWriteTime,
   buildCover,
@@ -188,7 +197,7 @@ export function createDocumentWriter({
   async function writeNow(
     stream: ReadableStream<Uint8Array>,
     version: number,
-    { storage, filePath, fileHandle }: WriteTarget
+    { storage, keeper, fileName, filePath, fileHandle }: WriteTarget
   ): Promise<boolean> {
     try {
       if (storage) {
@@ -202,6 +211,14 @@ export function createDocumentWriter({
           figBytes: await new Response(stream).blob(),
           coverBytes
         })
+        return await finishWrite(version)
+      }
+      if (keeper) {
+        // Saved only once the keeper answers, so a page that could not store the file leaves it unsaved.
+        const file = new File([await new Response(stream).blob()], fileName, {
+          type: 'application/octet-stream'
+        })
+        await keeper.keep(file)
         return await finishWrite(version)
       }
       if (filePath && isTauri()) {
@@ -249,6 +266,8 @@ export function createDocumentWriter({
   return function writeFile(stream: ReadableStream<Uint8Array>, version: number): Promise<boolean> {
     const target: WriteTarget = {
       storage: getStorageBinding(),
+      keeper: getDocumentKeeper(),
+      fileName: getDownloadName() ?? `${state.documentName || 'Untitled'}.fig`,
       filePath: getFilePath(),
       fileHandle: getFileHandle()
     }

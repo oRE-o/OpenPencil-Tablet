@@ -17,6 +17,8 @@ export interface PingNetworkTable {
   app: string
   platform: string
   name: string
+  /** The step the pings sent, '' for none, `null` on rows counted before steps were recorded. */
+  step: string | null
   count: number
 }
 
@@ -100,6 +102,12 @@ export interface CloudUsageTable {
   storageBytes: number | null
 }
 
+export interface NpmDownloadsTable {
+  day: string
+  package: string
+  downloads: number
+}
+
 /** The D1 tables `migrations/` creates, in Kysely's camelCase. */
 export interface FeedbackDatabase {
   usagePings: UsagePingTable
@@ -114,4 +122,5 @@ export interface FeedbackDatabase {
   siteCountries: SiteCountriesTable
   repoItems: RepoItemTable
   cloudUsage: CloudUsageTable
+  npmDownloads: NpmDownloadsTable
 }

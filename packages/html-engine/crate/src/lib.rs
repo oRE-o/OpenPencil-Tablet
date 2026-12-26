@@ -11,17 +11,20 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use blitz_dom::node::SpecialElementData;
+use blitz_dom::node::{Affinity, SpecialElementData, TextLayout};
 use blitz_dom::{BaseDocument, DocumentConfig, LocalName, Node, QualName, StyleThreading, ns};
 use blitz_html::HtmlDocument;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
+use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::{ColorScheme, Viewport};
 use cssparser::{ParseError, Parser, ToCss, Token, serialize_string};
 use parley::fontique::{Blob, FontInfoOverride, GenericFamily};
 use parley::{FontContext, PositionedLayoutItem};
 use serde_json::{Map, Value, json};
 use style::computed_values::border_collapse::T as BorderCollapse;
-use style::properties::{LonghandId, PropertyDeclarationId};
+use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
+use style::properties::{ComputedValues, LonghandId, PropertyDeclarationId};
+use style::selector_parser::PseudoElement;
 use style::servo_arc::Arc as ServoArc;
 use style::stylesheets::{CssRule, Stylesheet};
 use style::values::computed::Length;
@@ -92,6 +95,11 @@ const PROPERTIES: &[&str] = &[
     "background-clip",
     "background-origin",
     "mask-image",
+    "mask-size",
+    "mask-position",
+    "mask-origin",
+    "mask-clip",
+    "mask-repeat",
     "isolation",
     "border-top-width",
     "border-right-width",
@@ -109,6 +117,10 @@ const PROPERTIES: &[&str] = &[
     "border-top-right-radius",
     "border-bottom-right-radius",
     "border-bottom-left-radius",
+    "corner-top-left-shape",
+    "corner-top-right-shape",
+    "corner-bottom-right-shape",
+    "corner-bottom-left-shape",
     "outline-width",
     "outline-style",
     "outline-color",
@@ -151,6 +163,7 @@ const PROPERTIES: &[&str] = &[
     "text-wrap-style",
     "text-overflow",
     "vertical-align",
+    "list-style-position",
     "list-style-type",
     "content",
     "border-collapse",
@@ -166,6 +179,8 @@ const PROPERTIES: &[&str] = &[
     "stroke-linejoin",
     "stroke-dasharray",
     "text-anchor",
+    "stop-color",
+    "stop-opacity",
 ];
 
 /// Properties reported as their computed values too, where the used values `style` reports lose
@@ -199,10 +214,17 @@ struct QueueNet {
     queued: Mutex<Vec<Pending>>,
 }
 
+/// The waiting requests. A push cannot panic, so a poisoned lock still holds a whole list.
+fn queue(queued: &Mutex<Vec<Pending>>) -> std::sync::MutexGuard<'_, Vec<Pending>> {
+    queued
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 impl NetProvider for QueueNet {
     fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
         let url = request.url.to_string();
-        self.queued.lock().unwrap().push(Pending { url, handler });
+        queue(&self.queued).push(Pending { url, handler });
     }
 }
 
@@ -247,6 +269,7 @@ pub fn font_add(bytes: &[u8], alias: Option<&str>) -> usize {
                 style: None,
                 weight: None,
                 axes: None,
+                unicode_range: None,
             };
             ctx.collection.register_fonts(blob.clone(), Some(over));
         }
@@ -285,14 +308,17 @@ pub fn fonts_reset() {
 }
 
 pub fn open(html: &str, base_url: Option<&str>, width: u32, height: u32) {
-    // Stylo keeps `:has()` behind a preference.
+    // Stylo keeps `:has()` behind a preference, and SVG's `stop-color` and `stop-opacity` and CSS
+    // Borders 4's `corner-shape` too.
     style_prefs::set_pref!("layout.css.has-selector.enabled", true);
+    style_prefs::set_pref!("layout.css.svg-properties.enabled", true);
+    style_prefs::set_pref!("layout.css.corner-shape.enabled", true);
     let net = Arc::new(QueueNet::default());
     let config = DocumentConfig {
         viewport: Some(Viewport::new(width, height, 1.0, ColorScheme::Light)),
         base_url: base_url.map(str::to_owned),
         net_provider: Some(net.clone() as Arc<dyn NetProvider>),
-        font_ctx: Some(FONTS.with_borrow(|ctx| ctx.clone())),
+        font_ctx: Some(FONTS.with_borrow(std::clone::Clone::clone)),
         style_threading: StyleThreading::Sequential,
         ..DocumentConfig::default()
     };
@@ -331,9 +357,13 @@ pub fn restyle(attributes: &Map<String, Value>) {
         }
         drop(mutator);
         states::force(&mut s.doc);
-    })
+    });
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "`HTMLEngine` opens a document before any other export (`src/engine.ts`)"
+)]
 fn with_session<R>(f: impl FnOnce(&mut Session) -> R) -> R {
     SESSION.with_borrow_mut(|session| f(session.as_mut().expect("no open document")))
 }
@@ -342,7 +372,7 @@ fn with_session<R>(f: impl FnOnce(&mut Session) -> R) -> R {
 pub fn pump() -> Vec<(u32, String)> {
     with_session(|s| {
         s.doc.handle_messages();
-        let queued: Vec<Pending> = std::mem::take(&mut *s.net.queued.lock().unwrap());
+        let queued: Vec<Pending> = std::mem::take(&mut *queue(&s.net.queued));
         queued
             .into_iter()
             .map(|p| {
@@ -360,7 +390,7 @@ pub fn provide(id: u32, resolved_url: &str, bytes: Vec<u8>) {
         if let Some((_, handler)) = s.in_flight.remove(&id) {
             handler.bytes(resolved_url.to_owned(), Bytes::from(bytes));
         }
-    })
+    });
 }
 
 /// Answers a request the host could not fetch. Handlers take no errors, and a stylesheet in
@@ -371,7 +401,7 @@ pub fn fail(id: u32) {
         if let Some((url, handler)) = s.in_flight.remove(&id) {
             handler.bytes(url, Bytes::new());
         }
-    })
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -539,6 +569,8 @@ fn default_styles() -> &'static HashMap<&'static str, String> {
     DEFAULTS.get_or_init(|| {
         [
             ("opacity", "1"),
+            ("stop-color", "rgb(0, 0, 0)"),
+            ("stop-opacity", "1"),
             ("direction", "ltr"),
             ("z-index", "auto"),
             ("overflow-x", "visible"),
@@ -557,6 +589,11 @@ fn default_styles() -> &'static HashMap<&'static str, String> {
             ("background-clip", "border-box"),
             ("background-origin", "padding-box"),
             ("mask-image", "none"),
+            ("mask-size", "auto"),
+            ("mask-position", "0% 0%"),
+            ("mask-origin", "border-box"),
+            ("mask-clip", "border-box"),
+            ("mask-repeat", "repeat"),
             ("isolation", "auto"),
             ("border-top-style", "none"),
             ("border-right-style", "none"),
@@ -570,6 +607,10 @@ fn default_styles() -> &'static HashMap<&'static str, String> {
             ("border-top-right-radius", "0px"),
             ("border-bottom-right-radius", "0px"),
             ("border-bottom-left-radius", "0px"),
+            ("corner-top-left-shape", "round"),
+            ("corner-top-right-shape", "round"),
+            ("corner-bottom-right-shape", "round"),
+            ("corner-bottom-left-shape", "round"),
             ("outline-style", "none"),
             ("outline-width", "0px"),
             ("outline-offset", "0px"),
@@ -615,6 +656,132 @@ fn default_styles() -> &'static HashMap<&'static str, String> {
     })
 }
 
+/// A text node's words on one line of its formatting context: their left and right edges in the
+/// layout's units, and the layout offset of the first.
+struct WordsOnLine {
+    line: usize,
+    left: f32,
+    right: f32,
+    first: usize,
+}
+
+/// Whether the text of `node` keeps its spaces, as `white-space: pre`, `pre-wrap`, or
+/// `break-spaces` does, from the element it is in: its spaces then take room as its words do.
+fn keeps_spaces(doc: &BaseDocument, node: NodeId) -> bool {
+    doc.get_node(node)
+        .and_then(|text| text.parent)
+        .and_then(|parent| doc.get_node(parent))
+        .and_then(|element| element.primary_styles())
+        .is_some_and(|styles| {
+            matches!(
+                styles.get_inherited_text().white_space_collapse,
+                WhiteSpaceCollapse::Preserve
+                    | WhiteSpaceCollapse::BreakSpaces
+                    | WhiteSpaceCollapse::PreserveSpaces
+            )
+        })
+}
+
+/// The words of every text node an inline root lays out, by the node's id, each node's lines in
+/// order: one pass over the root's clusters, each found in its node through the offset map. Spaces
+/// count only in text that keeps them.
+fn words_by_node(doc: &BaseDocument, inline: &TextLayout) -> HashMap<NodeId, Vec<WordsOnLine>> {
+    let mut words: HashMap<NodeId, Vec<WordsOnLine>> = HashMap::new();
+    let mut keeps: HashMap<NodeId, bool> = HashMap::new();
+    for (index, line) in inline.layout.lines().enumerate() {
+        for item in line.items() {
+            let PositionedLayoutItem::GlyphRun(run) = item else {
+                continue;
+            };
+            let mut x = run.offset();
+            for cluster in run.run().visual_clusters() {
+                let advance = cluster.advance();
+                let range = cluster.text_range();
+                let start = range.start;
+                // White space CSS collapses; a no-break space stays a character of the word.
+                let collapsible = inline.text.get(range).is_some_and(|text| {
+                    text.chars()
+                        .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'))
+                });
+                let node = (!cluster.is_hard_line_break())
+                    .then(|| {
+                        inline
+                            .offset_map
+                            .source_position(start, Affinity::Downstream)
+                    })
+                    .flatten()
+                    .filter(|&(id, _)| {
+                        !collapsible || *keeps.entry(id).or_insert_with(|| keeps_spaces(doc, id))
+                    });
+                if let Some((id, _)) = node {
+                    let lines = words.entry(id).or_default();
+                    match lines.last_mut() {
+                        Some(on) if on.line == index => {
+                            on.left = on.left.min(x);
+                            on.right = on.right.max(x + advance);
+                            on.first = on.first.min(start);
+                        }
+                        _ => lines.push(WordsOnLine {
+                            line: index,
+                            left: x,
+                            right: x + advance,
+                            first: start,
+                        }),
+                    }
+                }
+                x += advance;
+            }
+        }
+    }
+    words
+}
+
+/// The boxes of a text node's words, one on each line they are on, in page pixels, as a browser's
+/// `Range.getClientRects` gives them, without the spaces at their ends unless the text keeps its
+/// spaces, each followed by where in
+/// the node's text, in UTF-16 code units as JavaScript counts them, the line's first word starts: a
+/// text node beside an inline box or a forced break holds only part of its formatting context's
+/// lines. Each inline root's words are found once, in `context`, for all the text it lays out.
+fn text_lines(doc: &BaseDocument, context: &Context, node: &Node, source: &str) -> Option<Value> {
+    let root = node
+        .with(node.layout_parent.get()?)
+        .inline_root_ancestor()?;
+    let inline = root.element_data()?.inline_layout_data.as_ref()?;
+    let mut cache = context.words.borrow_mut();
+    let words = cache
+        .entry(root.id)
+        .or_insert_with(|| words_by_node(doc, inline))
+        .get(&node.id)?;
+    let origin = root.absolute_position(0.0, 0.0);
+    let layout = root.unrounded_layout();
+    let inset = layout.padding + layout.border;
+    let (ox, oy) = (
+        origin.x + inset.left,
+        origin.y + inset.top + inline.block_offset,
+    );
+    let scale = inline.layout.scale();
+    let lines: Vec<_> = inline.layout.lines().collect();
+    let rects: Vec<Value> = words
+        .iter()
+        .filter_map(|on| {
+            let m = lines.get(on.line)?.metrics();
+            let start = inline
+                .offset_map
+                .source_position(on.first, Affinity::Downstream)
+                .and_then(|(_, byte)| source.get(..byte))
+                .map_or(0, |before| before.encode_utf16().count());
+            Some(json!([
+                ox + on.left / scale,
+                oy + m.block_min_coord / scale,
+                (on.right - on.left) / scale,
+                (m.block_max_coord - m.block_min_coord) / scale,
+                start,
+            ]))
+        })
+        .collect();
+    (!rects.is_empty()).then_some(Value::Array(rects))
+}
+
 /// The lines of an inline formatting context: their boxes, baselines, and text.
 fn lines(node: &Node, origin: (f32, f32)) -> Option<Value> {
     let inline = node.element_data()?.inline_layout_data.as_ref()?;
@@ -658,6 +825,10 @@ fn lines(node: &Node, origin: (f32, f32)) -> Option<Value> {
                 .iter()
                 .filter_map(|r| Some(r["x"].as_f64()? + r["width"].as_f64()?))
                 .fold(f64::NEG_INFINITY, f64::max);
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "the runs' coordinates are `f32` layout values read back as JSON numbers"
+            )]
             let (x, width) = if left.is_finite() && right.is_finite() {
                 (left as f32, (right - left) as f32)
             } else {
@@ -716,6 +887,8 @@ struct Context {
     local: Vec<Url>,
     /// Set when the capture reports which custom properties styles come from.
     root: Option<Root>,
+    /// The words of each inline root's text nodes, by the root's id, found once for all of them.
+    words: RefCell<HashMap<NodeId, HashMap<NodeId, Vec<WordsOnLine>>>>,
 }
 
 /// Captures a node and its subtree. `half_gutter` is half the collapsed-border gutter of the
@@ -740,6 +913,9 @@ fn capture_node(
 
     if let Some(text) = node.text_data() {
         entry.insert("text".into(), text.content.clone().into());
+        if let Some(rects) = text_lines(doc, context, node, &text.content) {
+            entry.insert("rects".into(), rects);
+        }
         out.push(Value::Object(entry));
         return;
     }
@@ -834,7 +1010,7 @@ fn capture_node(
     }
     out.push(Value::Object(entry));
 
-    let pseudo = |id: Option<blitz_traits::node_id::NodeId>| id.and_then(|id| doc.get_node(id));
+    let pseudo = |id: Option<NodeId>| id.and_then(|id| doc.get_node(id));
     if let Some(before) = pseudo(el.before) {
         capture_pseudo(doc, context, scope, before, "::before", out, index);
     }
@@ -852,6 +1028,137 @@ fn capture_node(
     if let Some(after) = pseudo(el.after) {
         capture_pseudo(doc, context, scope, after, "::after", out, index);
     }
+    capture_field_text(doc, context, scope, node, out, index);
+}
+
+/// Where a generated node with no node of its own in the document, such as a field's
+/// `::placeholder`, is numbered: past every node's id, so it is the same in every mode.
+const GENERATED_IDS: u64 = 1 << 40;
+
+/// The text a text field shows: its value, or, while it is empty, its placeholder. Blitz lays
+/// neither out as a node of the document, so the field holds a block of its own for it: a
+/// `::placeholder` styled by the rules that target it, or a `::value` in the field's text style.
+/// The block has the width of the field's content box and one line's height: centered in an
+/// input, at the top of a textarea. It holds no lines.
+fn capture_field_text(
+    doc: &BaseDocument,
+    context: &Context,
+    scope: &Scope,
+    node: &Node,
+    out: &mut Vec<Value>,
+    parent: usize,
+) {
+    let Some(el) = node.element_data() else {
+        return;
+    };
+    let Some(input) = el.text_input_data() else {
+        return;
+    };
+    let value = input.editor.raw_text().to_string();
+    let (tag, pseudo, text) = if value.is_empty() {
+        let placeholder = el.attr(LocalName::from("placeholder")).unwrap_or_default();
+        (
+            "::placeholder",
+            PseudoElement::Placeholder,
+            placeholder.to_owned(),
+        )
+    } else if el.attr(LocalName::from("type")) == Some("password") {
+        // A password shows a bullet for each character, as browsers draw it.
+        let bullets = "\u{2022}".repeat(value.chars().count());
+        (
+            "::value",
+            PseudoElement::ServoTextControlInnerEditor,
+            bullets,
+        )
+    } else {
+        ("::value", PseudoElement::ServoTextControlInnerEditor, value)
+    };
+    if text.is_empty() {
+        return;
+    }
+    let Some(style) = doc.lazy_pseudo_style(node.id, &pseudo) else {
+        return;
+    };
+    let multiline = input.is_multiline;
+    let id = GENERATED_IDS + node.id.as_u64();
+    let layout = node.final_layout();
+    let at = node.absolute_position(0.0, 0.0);
+    let (border, padding) = (layout.border, layout.padding);
+    let content_height =
+        layout.size.height - border.top - border.bottom - padding.top - padding.bottom;
+    // One line centered in an input, and lines from the top of a textarea, which wrap there.
+    let height = line_height(&style).min(content_height);
+    let top = if multiline {
+        0.0
+    } else {
+        (content_height - height) / 2.0
+    };
+    let mut entry = Map::new();
+    entry.insert("id".into(), id.into());
+    entry.insert("parent".into(), parent.into());
+    entry.insert("tag".into(), tag.into());
+    entry.insert(
+        "box".into(),
+        rect(
+            at.x + border.left + padding.left,
+            at.y + border.top + padding.top + top,
+            layout.size.width - border.left - border.right - padding.left - padding.right,
+            height,
+        ),
+    );
+    let mut values = style_values(&style);
+    if let Value::Object(values) = &mut values {
+        values.insert("display".into(), "block".into());
+        if !multiline {
+            values.insert("white-space".into(), "nowrap".into());
+        }
+    }
+    entry.insert("style".into(), values);
+    if let Some(root) = &context.root {
+        let (references, _) = references::of_style(
+            doc,
+            node,
+            &style,
+            root,
+            scope,
+            &doc.guard().read(),
+            PROPERTIES,
+        );
+        entry.insert("references".into(), references);
+    }
+    let index = out.len();
+    out.push(Value::Object(entry));
+    out.push(json!({ "id": id + GENERATED_IDS, "parent": index, "text": text }));
+}
+
+/// The height of one line of a style's text, in pixels: its `line-height`, or 1.2 times its font
+/// size for `normal`, as browsers take it.
+fn line_height(style: &ComputedValues) -> f32 {
+    let font = style.get_font();
+    let size = font.font_size.computed_size().px();
+    match &font.line_height {
+        LineHeight::Normal => size * 1.2,
+        LineHeight::Number(number) => number.0 * size,
+        LineHeight::Length(length) => length.0.px(),
+    }
+}
+
+/// A style's computed values of `PROPERTIES`, for a style no node has, so none are resolved
+/// against a box; those at a fixed initial value are left out, as `styles` leaves them.
+fn style_values(style: &ComputedValues) -> Value {
+    let defaults = default_styles();
+    let mut out = Map::new();
+    for property in PROPERTIES {
+        let Some(id) = references::longhand(property) else {
+            continue;
+        };
+        let value = style.computed_value_to_string(PropertyDeclarationId::Longhand(id));
+        if value.is_empty() || defaults.get(*property).is_some_and(|d| *d == value) {
+            continue;
+        }
+        out.insert((*property).into(), value.into());
+    }
+    Value::Object(out)
 }
 
 fn capture_pseudo(
@@ -907,6 +1214,7 @@ pub fn capture(references: bool) -> String {
         let context = Context {
             local: local_bases(doc),
             root,
+            words: RefCell::default(),
         };
         let scope = Scope::default();
         let root = doc.root_node();
@@ -929,6 +1237,10 @@ pub fn capture(references: bool) -> String {
 // ---------------------------------------------------------------------------------------------
 // WASM ABI: strings and bytes cross as (pointer, length); results go through one output buffer.
 
+//
+// The host's contract: every (pointer, length) an export takes is a buffer the host got from
+// `alloc` with that length and filled, and frees with `dealloc` after the call returns
+// (`#withBytes` in `src/engine.ts`). An export reads it only during the call.
 #[cfg(target_arch = "wasm32")]
 mod abi {
     use std::alloc::{Layout, alloc as raw_alloc, dealloc as raw_dealloc};
@@ -944,42 +1256,67 @@ mod abi {
         len
     }
 
+    /// The bytes of a buffer the host passes.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` and `len` follow the host's contract above, and the slice is not kept past the call.
     unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
         if len == 0 {
             &[]
         } else {
+            // SAFETY: by the contract, `ptr` points at `len` initialized bytes `alloc` returned.
             unsafe { std::slice::from_raw_parts(ptr, len) }
         }
     }
 
+    /// The UTF-8 text of a buffer the host passes, or `""` when it is not UTF-8.
+    ///
+    /// # Safety
+    ///
+    /// As for `bytes`.
     unsafe fn text<'a>(ptr: *const u8, len: usize) -> &'a str {
+        // SAFETY: the caller holds `bytes`' contract.
         std::str::from_utf8(unsafe { bytes(ptr, len) }).unwrap_or_default()
+    }
+
+    /// One byte per byte, at least one, so no allocation is zero-sized. A length no layout holds
+    /// traps: the host writes into what `alloc` returns without checking it.
+    #[expect(
+        clippy::expect_used,
+        reason = "a trap is the only answer the host reads for a buffer it cannot have"
+    )]
+    fn layout(len: usize) -> Layout {
+        Layout::from_size_align(len.max(1), 1).expect("a buffer length within `isize::MAX`")
     }
 
     #[unsafe(no_mangle)]
     pub extern "C" fn alloc(len: usize) -> *mut u8 {
-        unsafe { raw_alloc(Layout::from_size_align(len.max(1), 1).unwrap()) }
+        // SAFETY: `layout` has a nonzero size.
+        unsafe { raw_alloc(layout(len)) }
     }
 
     #[unsafe(no_mangle)]
     pub extern "C" fn dealloc(ptr: *mut u8, len: usize) {
-        unsafe { raw_dealloc(ptr, Layout::from_size_align(len.max(1), 1).unwrap()) }
+        // SAFETY: the host frees a buffer `alloc` returned for the same `len`, so the same layout.
+        unsafe { raw_dealloc(ptr, layout(len)) }
     }
 
     #[unsafe(no_mangle)]
     pub extern "C" fn output_ptr() -> *const u8 {
-        OUTPUT.with_borrow(|out| out.as_ptr())
+        OUTPUT.with_borrow(std::vec::Vec::as_ptr)
     }
 
     /// The decoded font in the output buffer; returns its length.
     #[unsafe(no_mangle)]
     pub extern "C" fn font_decode(ptr: *const u8, len: usize) -> usize {
+        // SAFETY: the host passes its buffers by the contract above.
         set_output(super::font_decode(unsafe { bytes(ptr, len) }))
     }
 
     #[unsafe(no_mangle)]
     pub extern "C" fn fonts_reset() {
-        super::fonts_reset()
+        super::fonts_reset();
     }
 
     #[unsafe(no_mangle)]
@@ -989,8 +1326,10 @@ mod abi {
         alias: *const u8,
         alias_len: usize,
     ) -> usize {
+        // SAFETY: the host passes its buffers by the contract above.
         let alias = unsafe { text(alias, alias_len) };
         super::font_add(
+            // SAFETY: the host passes its buffers by the contract above.
             unsafe { bytes(ptr, len) },
             (!alias.is_empty()).then_some(alias),
         )
@@ -999,7 +1338,9 @@ mod abi {
     /// `families` is a newline-separated list.
     #[unsafe(no_mangle)]
     pub extern "C" fn font_generic(g: *const u8, g_len: usize, f: *const u8, f_len: usize) -> bool {
+        // SAFETY: the host passes its buffers by the contract above.
         let families: Vec<&str> = unsafe { text(f, f_len) }.lines().collect();
+        // SAFETY: the host passes its buffers by the contract above.
         super::font_generic(unsafe { text(g, g_len) }, &families)
     }
 
@@ -1012,13 +1353,15 @@ mod abi {
         w: u32,
         h: u32,
     ) {
+        // SAFETY: the host passes its buffers by the contract above.
         let url = unsafe { text(url, url_len) };
         super::open(
+            // SAFETY: the host passes its buffers by the contract above.
             unsafe { text(html, html_len) },
             (!url.is_empty()).then_some(url),
             w,
             h,
-        )
+        );
     }
 
     /// The pending requests as JSON `[[id, url], …]`.
@@ -1037,22 +1380,25 @@ mod abi {
     ) {
         super::provide(
             id,
+            // SAFETY: the host passes its buffers by the contract above.
             unsafe { text(url, url_len) },
+            // SAFETY: the host passes its buffers by the contract above.
             unsafe { bytes(data, data_len) }.to_vec(),
-        )
+        );
     }
 
     #[unsafe(no_mangle)]
     pub extern "C" fn fail(id: u32) {
-        super::fail(id)
+        super::fail(id);
     }
 
     /// Takes the root element's attributes as a JSON object of strings.
     #[unsafe(no_mangle)]
     pub extern "C" fn restyle(ptr: *const u8, len: usize) {
+        // SAFETY: the host passes its buffers by the contract above.
         let text = unsafe { text(ptr, len) };
         if let Ok(serde_json::Value::Object(attributes)) = serde_json::from_str(text) {
-            super::restyle(&attributes)
+            super::restyle(&attributes);
         }
     }
 

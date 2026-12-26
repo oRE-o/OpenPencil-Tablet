@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { sceneNodeToKiwi } from '#fig/node-change/index'
+import { sceneNodeToKiwi, FigBlobTable } from '#fig/node-change/index'
 
 import { SceneGraph } from '@open-pencil/scene-graph'
 
@@ -56,7 +56,7 @@ describe('exporting variable bindings of imported layers', () => {
       0,
       { value: 2 },
       graph,
-      []
+      new FigBlobTable()
     )
 
     expect(change.fillPaints?.[0]?.colorVar?.resolvedDataType).toBe('COLOR')
@@ -111,7 +111,7 @@ describe('exporting variable bindings of imported layers', () => {
       0,
       { value: 2 },
       graph,
-      []
+      new FigBlobTable()
     )
 
     expect(change.fillPaints?.[0]).toMatchObject({ type: 'SOLID', blendMode: 'NORMAL' })
@@ -132,7 +132,14 @@ describe('exporting variable bindings of imported layers', () => {
       ]
     })
 
-    const [change] = sceneNodeToKiwi(node, { sessionID: 1, localID: 1 }, 0, { value: 2 }, graph, [])
+    const [change] = sceneNodeToKiwi(
+      node,
+      { sessionID: 1, localID: 1 },
+      0,
+      { value: 2 },
+      graph,
+      new FigBlobTable()
+    )
 
     const bindingEntries = (change.pluginData ?? []).filter(
       (entry) => entry.key === 'boundVariables'
@@ -185,7 +192,7 @@ describe('exporting variable bindings of imported layers', () => {
       0,
       { value: 2 },
       graph,
-      []
+      new FigBlobTable()
     )
 
     const entries = change.parameterConsumptionMap?.entries ?? []
@@ -194,5 +201,54 @@ describe('exporting variable bindings of imported layers', () => {
         .map((entry) => `${entry.variableField} ${entry.variableData?.dataType ?? 'cleared'}`)
         .toSorted()
     ).toEqual(['FONT_STYLE cleared', 'PARAGRAPH_INDENT ALIAS', 'PARAGRAPH_SPACING cleared'])
+  })
+
+  test('keeps a text style bound to a variable the file does not hold', () => {
+    const graph = new SceneGraph()
+    const page = graph.getPages()[0]
+    const guid = { sessionID: 1, localID: 9 }
+    const style = graph.createNode('TEXT', page.id, { name: 'Body', sharedStyleType: 'TEXT' })
+    graph.updateNode(style.id, {
+      boundVariables: { paragraphIndent: '1:9' },
+      source: {
+        ...style.source,
+        id: '1:5',
+        fig: {
+          ...style.source.fig,
+          rawNodeFields: {
+            parameterConsumptionMap: {
+              entries: [
+                {
+                  variableField: 'PARAGRAPH_INDENT',
+                  variableData: {
+                    dataType: 'ALIAS',
+                    resolvedDataType: 'FLOAT',
+                    value: { alias: { guid } }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    })
+    const updated = graph.getNode(style.id)
+    if (!updated) throw new Error('Expected the style node')
+
+    const [change] = sceneNodeToKiwi(
+      updated,
+      { sessionID: 1, localID: 5 },
+      0,
+      { value: 2 },
+      graph,
+      new FigBlobTable()
+    )
+
+    expect(change.parameterConsumptionMap?.entries).toEqual([
+      {
+        variableField: 'PARAGRAPH_INDENT',
+        variableData: { dataType: 'ALIAS', resolvedDataType: 'FLOAT', value: { alias: { guid } } }
+      }
+    ])
   })
 })

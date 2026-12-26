@@ -1,5 +1,5 @@
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
-import { instanceMainComponent } from '@open-pencil/scene-graph/instances'
+import { instanceMainComponent, keepUsedMainComponents } from '@open-pencil/scene-graph/instances'
 import type { Color } from '@open-pencil/scene-graph/primitives'
 
 import {
@@ -97,6 +97,19 @@ export function createPageActions(ctx: EditorContext, drawing?: PageDrawing) {
   ctx.onEditorEvent('node:updated', (id, changes) => {
     if (id === ctx.state.currentPageId && changes.source) syncPageColor()
   })
+  // Undo or redo can take away the page on screen, as one that brings back pages an edit replaced
+  // does: the page the edit was made from opens, where it exists, else the first page.
+  ctx.onEditorEvent('history:changed', (change, step) => {
+    if (change !== 'undo' && change !== 'redo') return
+    if (ctx.graph.getNode(ctx.state.currentPageId)) return
+    const madeFrom = step?.changes.flatMap((item) =>
+      item.kind === 'document' ? [item.change.pageId] : []
+    )
+    const target =
+      madeFrom?.find((pageId) => ctx.graph.getNode(pageId)?.type === 'CANVAS') ??
+      ctx.graph.getPages().at(0)?.id
+    if (target) void switchPage(target)
+  })
   let populationWorkerInstance: ReturnType<typeof createFigPopulationWorker> | undefined
   let populationWorkerGeneration = 0
   let pageSwitchGeneration = 0
@@ -119,9 +132,39 @@ export function createPageActions(ctx: EditorContext, drawing?: PageDrawing) {
     throwIfAborted(signal)
     // A page the reader has loaded, or one made here, has nothing to load.
     if (!isReaderPagePending(ctx.graph, pageId)) return false
+    ctx.emitEditorEvent('page:loading', pageId)
+    // A load the caller stops waiting for goes on in the worker, whose layers still apply here;
+    // the page has loaded once they all have.
+    const load = { ended: false, workerLoading: false, abandoned: false }
+    const end = () => {
+      if (load.ended) return
+      load.ended = true
+      ctx.emitEditorEvent('page:loaded', pageId)
+    }
+    try {
+      return await loadFromFile(pageId, switchGeneration, signal, load, end)
+    } finally {
+      load.abandoned = true
+      if (!load.workerLoading) end()
+    }
+  }
+
+  async function loadFromFile(
+    pageId: string,
+    switchGeneration: number | null,
+    signal: AbortSignal | undefined,
+    load: { workerLoading: boolean; abandoned: boolean },
+    end: () => void
+  ): Promise<boolean | null> {
     const worker = populationWorker()
     const workerGeneration = populationWorkerGeneration
-    const workerResult = worker ? await worker.populate(pageId, signal) : null
+    if (worker) load.workerLoading = true
+    const workerResult = worker
+      ? await worker.populate(pageId, signal, () => {
+          load.workerLoading = false
+          if (load.abandoned) end()
+        })
+      : null
     throwIfAborted(signal)
     if (
       workerGeneration !== populationWorkerGeneration ||
@@ -129,13 +172,14 @@ export function createPageActions(ctx: EditorContext, drawing?: PageDrawing) {
     ) {
       return null
     }
-    if (workerResult !== null) return workerResult
-    worker?.terminate()
-    populationWorkerInstance = undefined
-    if (isReaderPagePending(ctx.graph, pageId)) {
-      return recoverReaderPage(ctx.graph, pageId)
+    if (workerResult === null) {
+      worker?.terminate()
+      populationWorkerInstance = undefined
     }
-    return false
+    return (
+      workerResult ??
+      (isReaderPagePending(ctx.graph, pageId) && recoverReaderPage(ctx.graph, pageId))
+    )
   }
 
   /** Loads the fonts the layers under `rootIds` use, with fallbacks for their scripts. */
@@ -319,6 +363,8 @@ export function createPageActions(ctx: EditorContext, drawing?: PageDrawing) {
     const pages = ctx.graph.getPages()
     if (pages.length <= 1) return
     const idx = pages.findIndex((p) => p.id === pageId)
+    // A main component that instances on other pages use moves to the internal page.
+    keepUsedMainComponents(ctx.graph, [pageId])
     ctx.graph.deleteNode(pageId)
     pageViewportStore.deletePageViewport(pageId)
     if (ctx.state.currentPageId === pageId) {
@@ -358,7 +404,13 @@ export function createPageActions(ctx: EditorContext, drawing?: PageDrawing) {
     return pageSwitchGeneration
   }
 
+  /** Whether a page's layers are still in the file it was opened from, not loaded yet. */
+  function isPagePending(pageId: string): boolean {
+    return isReaderPagePending(ctx.graph, pageId)
+  }
+
   return {
+    isPagePending,
     loadPageNodes,
     pageHoldingNode,
     preparePageNodes,

@@ -1,6 +1,9 @@
 use std::sync::Mutex;
 use tauri::Emitter;
 
+#[cfg(any(windows, test))]
+mod parts;
+
 // Serialize all native operations, including temporary process-wide macOS UI suppression.
 static CREDENTIAL_ACCESS: Mutex<Option<CredentialErrorCode>> = Mutex::new(None);
 
@@ -60,6 +63,7 @@ pub enum CredentialStoreAvailability {
 enum BackendError {
     Locked,
     Unavailable,
+    TooLong,
     Failed,
 }
 
@@ -73,6 +77,22 @@ trait CredentialBackend {
 }
 
 struct NativeCredentialBackend;
+
+/// The system store, with values too long for one Windows credential kept in parts.
+#[cfg(windows)]
+const fn native_backend() -> parts::PartedBackend<NativeCredentialBackend> {
+    parts::PartedBackend::new(NativeCredentialBackend, parts::WINDOWS_MAX_UNITS)
+}
+
+#[cfg(target_os = "android")]
+const fn native_backend() -> AndroidFileBackend {
+    AndroidFileBackend
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
+const fn native_backend() -> NativeCredentialBackend {
+    NativeCredentialBackend
+}
 
 #[cfg(not(feature = "native-test"))]
 impl NativeCredentialBackend {
@@ -122,12 +142,17 @@ impl CredentialBackend for NativeCredentialBackend {
 }
 
 #[cfg(not(feature = "native-test"))]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "`map_err` passes the error by value"
+)]
 fn map_keyring_error(error: KeyringError) -> BackendError {
     match error {
         KeyringError::NoStorageAccess(_) => BackendError::Locked,
         KeyringError::NoDefaultStore
         | KeyringError::NotSupportedByStore(_)
         | KeyringError::PlatformFailure(_) => BackendError::Unavailable,
+        KeyringError::TooLong(..) => BackendError::TooLong,
         _ => BackendError::Failed,
     }
 }
@@ -395,6 +420,10 @@ fn public_error(error: BackendError) -> CredentialError {
             code: CredentialErrorCode::Unavailable,
             message: "The system credential store is unavailable",
         },
+        BackendError::TooLong => CredentialError {
+            code: CredentialErrorCode::InvalidValue,
+            message: "The credential is too long for the system credential store",
+        },
         BackendError::Failed => CredentialError {
             code: CredentialErrorCode::Failed,
             message: "The credential operation failed",
@@ -415,7 +444,8 @@ fn write_with(
     reference: &CredentialRef,
     value: &str,
 ) -> Result<(), CredentialError> {
-    if value.is_empty() || value.len() > MAX_CREDENTIAL_LENGTH {
+    // NUL is refused so no value reads as the header of a value kept in parts (`parts`).
+    if value.is_empty() || value.len() > MAX_CREDENTIAL_LENGTH || value.contains('\0') {
         return Err(CredentialError {
             code: CredentialErrorCode::InvalidValue,
             message: "Credential value is invalid",
@@ -455,13 +485,7 @@ pub async fn credential_store_availability() -> Result<CredentialStoreAvailabili
 {
     tauri::async_runtime::spawn_blocking(|| {
         credential_operation(false, || {
-            #[cfg(target_os = "android")]
-            {
-                let _ = AndroidFileBackend.exists(AVAILABILITY_ACCOUNT);
-                return Ok(CredentialStoreAvailability::Available);
-            }
-            #[cfg(not(target_os = "android"))]
-            match NativeCredentialBackend.exists(AVAILABILITY_ACCOUNT) {
+            match native_backend().exists(AVAILABILITY_ACCOUNT) {
                 Ok(_) => Ok(CredentialStoreAvailability::Available),
                 Err(BackendError::Locked) => Ok(CredentialStoreAvailability::Locked),
                 Err(BackendError::Unavailable) => Ok(CredentialStoreAvailability::Unavailable),
@@ -480,14 +504,7 @@ pub async fn credential_status(
     tauri::async_runtime::spawn_blocking(move || {
         match credential_operation(false, || {
             let account = account_for(&reference)?;
-            #[cfg(target_os = "android")]
-            {
-                return AndroidFileBackend.exists(&account).map_err(public_error);
-            }
-            #[cfg(not(target_os = "android"))]
-            NativeCredentialBackend
-                .exists(&account)
-                .map_err(public_error)
+            native_backend().exists(&account).map_err(public_error)
         }) {
             Ok(true) => Ok(CredentialStatus::Configured),
             Ok(false) => Ok(CredentialStatus::Missing),
@@ -525,14 +542,7 @@ pub async fn credential_read(
     app: tauri::AppHandle,
     reference: CredentialRef,
 ) -> Result<Option<String>, CredentialError> {
-    interactive_operation(app, move || {
-        #[cfg(target_os = "android")]
-        let backend: &dyn CredentialBackend = &AndroidFileBackend;
-        #[cfg(not(target_os = "android"))]
-        let backend: &dyn CredentialBackend = &NativeCredentialBackend;
-        read_with(backend, &reference)
-    })
-    .await
+    interactive_operation(app, move || read_with(&native_backend(), &reference)).await
 }
 
 #[tauri::command]
@@ -542,16 +552,7 @@ pub async fn credential_write(
     value: String,
 ) -> Result<(), CredentialError> {
     interactive_operation(app, move || {
-        #[cfg(target_os = "android")]
-        {
-            let backend: &dyn CredentialBackend = &AndroidFileBackend;
-            write_with(backend, &reference, &value)
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            let backend: &dyn CredentialBackend = &NativeCredentialBackend;
-            write_with(backend, &reference, &value)
-        }
+        write_with(&native_backend(), &reference, &value)
     })
     .await
 }
@@ -561,19 +562,7 @@ pub async fn credential_remove(
     app: tauri::AppHandle,
     reference: CredentialRef,
 ) -> Result<(), CredentialError> {
-    interactive_operation(app, move || {
-        #[cfg(target_os = "android")]
-        {
-            let backend: &dyn CredentialBackend = &AndroidFileBackend;
-            remove_with(backend, &reference)
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            let backend: &dyn CredentialBackend = &NativeCredentialBackend;
-            remove_with(backend, &reference)
-        }
-    })
-    .await
+    interactive_operation(app, move || remove_with(&native_backend(), &reference)).await
 }
 
 #[cfg(test)]
@@ -721,6 +710,24 @@ mod tests {
     fn rejects_empty_credential_values() {
         let backend = MemoryBackend::default();
         assert!(write_with(&backend, &reference(), "").is_err());
+    }
+
+    #[test]
+    fn rejects_values_with_nul() {
+        let backend = MemoryBackend::default();
+        assert!(write_with(&backend, &reference(), "sk-\0key").is_err());
+    }
+
+    #[test]
+    fn a_value_too_long_for_the_store_does_not_pause_access() {
+        let _guard = ACCESS_TEST_LOCK.lock().unwrap();
+        reset_access();
+        let error = credential_operation(true, || -> Result<(), CredentialError> {
+            Err(public_error(BackendError::TooLong))
+        })
+        .unwrap_err();
+        assert!(matches!(error.code, CredentialErrorCode::InvalidValue));
+        assert!(credential_operation(true, || Ok(())).is_ok());
     }
 
     #[test]

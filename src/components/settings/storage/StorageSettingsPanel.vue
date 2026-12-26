@@ -51,7 +51,7 @@ useSettingsFormGuard(
     dirty,
     busy,
     cancel,
-    crumb: { parent: () => settings.value.storage, title: () => provider.value.label }
+    crumb: { parent: () => settings.value.storage, title: () => storage.value.providerS3 }
   },
   editing
 )
@@ -120,6 +120,9 @@ async function testConnection() {
       >
         <SettingsPage>
           <div class="flex flex-col gap-3">
+            <p class="text-xs text-muted" data-test-id="storage-not-a-server">
+              {{ storage.notAServer }}
+            </p>
             <fieldset :disabled="busy" class="flex min-w-0 flex-col gap-4">
               <ProviderSettingsField
                 v-for="field in provider.preferenceFields"
@@ -213,9 +216,9 @@ async function testConnection() {
       <div class="flex flex-col gap-6">
         <SettingsSection>
           <template #title>{{ settings.storage }}</template>
-          <template #description>{{ provider.description }}</template>
+          <template #description>{{ storage.providerS3Description }}</template>
           <AppActionRow @click="edit">
-            {{ provider.label }}
+            {{ storage.providerS3 }}
             <template #description>{{
               configured ? settings.configured : settings.notConfigured
             }}</template>

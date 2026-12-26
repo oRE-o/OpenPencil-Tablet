@@ -18,6 +18,12 @@ export type AskedReply = { kind: 'join' } | { kind: 'copy'; deletions: number }
  */
 export type RoomContent = {
   state: RoomState
+  /**
+   * The runtime's mark of this load (`loads.ts`): `unheld` until the relay handled the room, then
+   * `clearing` while the record clears it, and null once cleared. A failed clear goes back to
+   * `unheld`, so the next message or save tries again.
+   */
+  loadMark: 'unheld' | 'clearing' | null
   log: RoomLog
   /** The room's size when it was loaded or last compacted, which its growth is measured from. */
   compactedBytes: number
@@ -45,6 +51,8 @@ export type Room = {
   identity: { documentId: string; roomEpoch: number }
   peers: Map<string, RelayPeer>
   persistTimer: ReturnType<typeof setTimeout> | null
+  /** The newest collaboration format an editor admitted to the room records the document in. */
+  format: number
   /**
    * Null until a message needs the document: peers resumed after the runtime woke the relay
    * exchange presence without it, so a wake for presence alone loads nothing from the store.
@@ -55,7 +63,15 @@ export type Room = {
 
 /** A room with no peers whose document has not been loaded. */
 export function newRoom(id: string, identity: Room['identity']): Room {
-  return { id, identity, peers: new Map(), persistTimer: null, content: null, loading: null }
+  return {
+    id,
+    identity,
+    peers: new Map(),
+    persistTimer: null,
+    format: 0,
+    content: null,
+    loading: null
+  }
 }
 
 /** Sends a frame to one socket, split into fragments as the relay sends every frame. */
