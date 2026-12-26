@@ -39,6 +39,8 @@ jobs:
         run: bun test tests/app/shell/menu/files/tauri.test.ts && bun test tests/app/document/export/files.test.ts && bun test tests/app/document/io/android-write.test.ts
       - name: Check offline font selection
         run: bun test tests/app/settings/fonts/use.test.ts
+      - name: Check tablet gestures and explicit transfers
+        run: bun test packages/vue/tests/canvas/tablet.test.ts && bun test tests/app/tauri/transfer.test.ts
       - name: Generate editor assets
         run: bun run generate:icons --target desktop && bun run generate:tauri-menu
       - name: Bundle the offline editor

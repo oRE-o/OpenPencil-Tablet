@@ -7,6 +7,8 @@
 
 mod agents;
 mod android_save;
+#[cfg(target_os = "android")]
+mod tablet_transfer;
 mod capabilities;
 mod clipboard;
 mod credentials;
@@ -198,6 +200,14 @@ pub fn run() {
             agents::lookup::agent_workspace,
             android_save::write_content_uri,
             android_save::content_uri_display_name,
+            #[cfg(target_os = "android")]
+            android_save::tablet_peer,
+            #[cfg(target_os = "android")]
+            tablet_transfer::tablet_versions,
+            #[cfg(target_os = "android")]
+            tablet_transfer::tablet_download,
+            #[cfg(target_os = "android")]
+            tablet_transfer::tablet_upload,
             host::host_start,
             host::host_write,
             host::host_kill,

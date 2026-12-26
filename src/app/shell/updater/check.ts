@@ -7,6 +7,8 @@ import { appPreferences } from '@/app/settings/preferences/store'
 import { toast } from '@/app/shell/ui'
 import { canSelfUpdate } from '@/app/tauri/capabilities'
 
+import { isAndroid } from '@/app/tauri/env'
+
 import { resolveUpdateChannel } from './channel'
 import { checkUpdateChannel } from './feed'
 import { updateFailureText, type UpdaterMessages } from './messages'
@@ -40,6 +42,7 @@ export async function checkForAppUpdate(options: UpdateCheckOptions) {
 }
 
 export async function scheduleStartupUpdateCheck(messages: Ref<UpdaterMessages>): Promise<void> {
+  if (isAndroid()) return
   if (startupCheckStarted || !canSelfUpdate()) return
   startupCheckStarted = true
   await promiseTimeout(STARTUP_UPDATE_CHECK_DELAY_MS)

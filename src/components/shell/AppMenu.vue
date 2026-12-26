@@ -18,6 +18,7 @@ import { isAndroid } from '@/app/tauri/env'
 import BrandMark from '@/components/brand/BrandMark.vue'
 import { CloudDocumentStatusHost, CloudReportButton } from '@/components/cloud/integration'
 import AppMenuItems from '@/components/shell/AppMenuItems.vue'
+import TabletTools from '@/components/shell/TabletTools.vue'
 import { useChosenMenuAction } from '@/components/shell/useChosenMenuAction'
 import IconButton from '@/components/ui/button/IconButton.vue'
 import AppAlert from '@/components/ui/feedback/AppAlert.vue'
@@ -108,12 +109,13 @@ const { choose: chooseMenuAction, run: runChosenAction } = useChosenMenuAction()
       <CloudReportButton />
       <IconButton
         v-if="showSaveButton"
+        class="size-11"
         :label="t.save"
         :disabled="saving"
         data-test-id="app-save-button"
         @click="saveFromButton"
       >
-        <icon-lucide-save class="size-3.5" />
+        <icon-lucide-save class="size-5" />
       </IconButton>
       <IconButton
         :label="settings.title"
@@ -130,6 +132,7 @@ const { choose: chooseMenuAction, run: runChosenAction } = useChosenMenuAction()
         <icon-lucide-sidebar class="size-3.5" />
       </IconButton>
     </div>
+    <TabletTools v-if="showSaveButton && IS_TAURI" />
     <AppAlert
       v-if="saveError"
       class="mx-2 mb-1.5"
@@ -144,7 +147,7 @@ const { choose: chooseMenuAction, run: runChosenAction } = useChosenMenuAction()
         </IconButton>
       </template>
     </AppAlert>
-    <div v-if="!IS_TAURI" class="flex items-center px-1 pb-1">
+    <div v-if="!IS_TAURI || showSaveButton" class="flex items-center px-1 pb-1">
       <div
         ref="menubar"
         class="scrollbar-none min-w-0 flex-1 overflow-x-auto ltr:data-overflow-end:mask-r-from-[calc(100%-2rem)] ltr:data-overflow-start:mask-l-from-[calc(100%-2rem)] rtl:data-overflow-end:mask-l-from-[calc(100%-2rem)] rtl:data-overflow-start:mask-r-from-[calc(100%-2rem)]"

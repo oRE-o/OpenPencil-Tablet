@@ -17,6 +17,7 @@ import {
   type CanvasDragMoveContext
 } from '#vue/canvas/pointer/drag'
 import { createCanvasPointer } from '#vue/canvas/pointer/use'
+import { createTabletInput } from '#vue/canvas/tablet'
 import { createTextEditInput } from '#vue/canvas/text-edit/input'
 import { altCanvasTool, hoverCanvasTool, pressCanvasTool } from '#vue/canvas/tools/input'
 import type { CanvasToolContext, CanvasToolPointer } from '#vue/canvas/tools/registry'
@@ -30,6 +31,7 @@ import { createClickCounter } from '#vue/shared/input/click-count'
 import { refreshConnectorDrag } from '#vue/shared/input/connector/draw'
 import { followCanvas, hoverHandles } from '#vue/shared/input/handles/hover'
 import { handleMoveUp } from '#vue/shared/input/move/drag'
+import { useNavigationSettle } from '#vue/shared/input/navigation-settle'
 import { usePanDragNavigation } from '#vue/shared/input/pan/drag'
 import { setupPanZoom } from '#vue/shared/input/pan/zoom'
 import { commitResizePreview } from '#vue/shared/input/resize/apply'
@@ -55,7 +57,8 @@ export function useCanvasInput(
   onActivate?: () => void,
   isEnabled: () => boolean = () => true,
   /** How far wheel and pinch zoom move per event; 1 is the default rate. */
-  zoomSpeed: () => number = () => 1
+  zoomSpeed: () => number = () => 1,
+  editByTouch?: () => boolean
 ) {
   const drag = ref<DragState | null>(null)
   const profile = () => resolveEditorProfile(editor.state)
@@ -402,13 +405,58 @@ export function useCanvasInput(
     clearTransientInteractionFeedback()
   }
 
+  const tablet = editByTouch ? setupTablet(editByTouch) : null
+
+  function setupTablet(fingerEditing: () => boolean) {
+    const { navigate, scheduleSettle } = useNavigationSettle(editor)
+    const input = createTabletInput({
+      editByTouch: fingerEditing,
+      down: onMouseDown,
+      move: onMouseMove,
+      up: onMouseUp,
+      cancel: cancelPointerInteraction,
+      tap(e) {
+        if (editor.state.activeTool !== 'SELECT') return
+        onMouseDown(e)
+        onMouseUp()
+      },
+      navigate(dx, dy, scale, x, y) {
+        const canvas = canvasRef.value
+        if (!canvas || !isEnabled()) return
+        navigate(scale === 1 ? 'pan' : 'zoom', performance.now())
+        editor.setHoveredNode(null)
+        if (scale !== 1) {
+          const rect = canvas.getBoundingClientRect()
+          editor.setZoomAroundPoint(editor.state.zoom * scale, x - rect.left, y - rect.top)
+        }
+        editor.pan(dx, dy)
+        editor.requestRepaint()
+        scheduleSettle()
+      }
+    })
+    useEventListener(canvasRef, 'pointermove', (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') input.move(e)
+    })
+    useEventListener(canvasRef, 'lostpointercapture', (e: PointerEvent) => input.finish(e, true))
+    return input
+  }
+
   function onPointerDown(e: PointerEvent) {
+    if (tablet && (e.pointerType === 'pen' || e.pointerType === 'touch')) {
+      // Suppress compatibility mouse presses, which would start a second drag.
+      e.preventDefault()
+      onActivate?.()
+      if (!isEnabled()) return
+      canvasRef.value?.setPointerCapture(e.pointerId)
+      tablet.down(e)
+      return
+    }
     if (e.pointerType !== 'mouse' || (e.button !== 0 && e.button !== 1)) return
     canvasRef.value?.setPointerCapture(e.pointerId)
   }
 
   function onPointerUp(e: PointerEvent) {
-    if (e.pointerType !== 'mouse') return
+    if (e.pointerType !== 'mouse') return tablet?.finish(e)
     onMouseUp()
     if (canvasRef.value?.hasPointerCapture(e.pointerId)) {
       canvasRef.value.releasePointerCapture(e.pointerId)
@@ -416,7 +464,7 @@ export function useCanvasInput(
   }
 
   function onPointerCancel(e: PointerEvent) {
-    if (e.pointerType !== 'mouse') return
+    if (e.pointerType !== 'mouse') return tablet?.finish(e, true)
     cancelPointerInteraction()
     if (canvasRef.value?.hasPointerCapture(e.pointerId)) {
       canvasRef.value.releasePointerCapture(e.pointerId)
@@ -478,6 +526,7 @@ export function useCanvasInput(
     { capture: true }
   )
   useEventListener(activeWindow, 'blur', () => {
+    tablet?.reset()
     resetMeasurementModifiers()
     cancelPointerInteraction()
   })
@@ -485,6 +534,7 @@ export function useCanvasInput(
   // one held through the switch is read back from the first pointer move once it is shown.
   if (getCurrentInstance()) {
     onDeactivated(() => {
+      tablet?.reset()
       resetMeasurementModifiers()
       cancelPointerInteraction()
       modifiersUnknown = true
@@ -558,6 +608,7 @@ export function useCanvasInput(
       })
   )
   onScopeDispose(() => {
+    tablet?.reset()
     stopGestureListener()
     stopRotationListener()
     stopToolListener()
@@ -576,7 +627,8 @@ export function useCanvasInput(
     editor,
     drag,
     { down: onMouseDown, move: onMouseMove, up: onMouseUp, cancel: cancelPointerInteraction },
-    zoomSpeed
+    zoomSpeed,
+    !!tablet
   )
   return {
     drag,
@@ -591,6 +643,7 @@ export function useCanvasInput(
     commitAutoLayoutValueEdit: valueEdit.commit,
     cancelAutoLayoutValueEdit: valueEdit.cancel,
     cleanupInteractions() {
+      tablet?.reset()
       valueEdit.cancel()
       cancelPointerInteraction()
       pointerInside.value = false

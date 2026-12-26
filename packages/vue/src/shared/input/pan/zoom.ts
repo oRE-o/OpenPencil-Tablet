@@ -19,7 +19,8 @@ export function setupPanZoom(
     up: () => void
     cancel: () => void
   },
-  zoomSpeed: () => number = () => 1
+  zoomSpeed: () => number = () => 1,
+  pointerGestures = false
 ) {
   let activeTouches: Touch[] = []
   let pinchStartDist = 0
@@ -206,6 +207,7 @@ export function setupPanZoom(
   }
 
   setupWheelPanZoom(canvasRef, editor, zoomSpeed)
+  if (pointerGestures) return
   useEventListener(canvasRef, 'touchstart', onTouchStart, { passive: false })
   useEventListener(canvasRef, 'touchmove', onTouchMove, { passive: false })
   useEventListener(canvasRef, 'touchend', onTouchEnd, { passive: false })

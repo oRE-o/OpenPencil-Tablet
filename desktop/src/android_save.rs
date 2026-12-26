@@ -110,3 +110,13 @@ pub fn write_content_uri(
 pub fn content_uri_display_name(app: tauri::AppHandle, uri: String) -> Result<String, String> {
     bridge(&app)?.document_name(&uri)
 }
+
+/// Suggested peer, if any. The editor displays it before the first transfer.
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn tablet_peer(app: tauri::AppHandle) -> Result<String, String> {
+    bridge(&app)?.0
+        .run_mobile_plugin::<DocumentName>("tabletPeer", serde_json::json!({}))
+        .map(|payload| payload.name)
+        .map_err(|e| e.to_string())
+}

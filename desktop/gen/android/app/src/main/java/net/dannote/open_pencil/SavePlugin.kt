@@ -33,6 +33,19 @@ class UriArgs {
  */
 @TauriPlugin
 class SavePlugin(private val activity: Activity) : Plugin(activity) {
+  // A private distributor may include a suggested peer at signing time. Reading it is local.
+  @Command
+  fun tabletPeer(invoke: Invoke) {
+    val peer = try {
+      activity.assets.open("tablet-peer.txt").bufferedReader().use { it.readLine()?.trim() ?: "" }
+    } catch (_: java.io.IOException) {
+      ""
+    }
+    val result = JSObject()
+    result.put("name", peer)
+    invoke.resolve(result)
+  }
+
   @Command
   fun copyToUri(invoke: Invoke) {
     val args = try {

@@ -1,1 +1,3 @@
 - The editor runs on Android: the desktop shell skips the POSIX-only startup steps, settings are stored in the app's private files, and **Save** is reachable without a keyboard — a button in the menu on wide layouts, the file menu on phones.
+- On Android tablets a pen edits and a finger pans. Tap to select, pinch to zoom, or turn on touch editing to drag layers with a finger.
+- Send a copy to a private Tailscale peer or open a verified revision in a new tab on request. Local saves stay on the tablet.

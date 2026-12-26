@@ -39,6 +39,8 @@ import { canvasOverlayObstacles } from '@/app/editor/canvas/obstacles'
 import { requestTextLink } from '@/app/editor/text-link'
 import { useFollowView } from '@/app/presence/follow-view'
 import { appRuntimeConfig } from '@/app/runtime/config'
+import { isAndroid } from '@/app/tauri/env'
+import { editByTouch } from '@/app/tauri/tablet'
 import { appPreferences } from '@/app/settings/preferences/store'
 import CanvasEyedropperLoupe from '@/components/canvas/CanvasEyedropperLoupe.vue'
 import CanvasMinimap from '@/components/canvas/minimap/CanvasMinimap.vue'
@@ -191,7 +193,8 @@ const {
   updatePaneCursor,
   activatePane,
   () => isActivePane.value,
-  () => appPreferences.value.navigation.zoomSpeed
+  () => appPreferences.value.navigation.zoomSpeed,
+  isAndroid() ? () => editByTouch.value : undefined
 )
 
 watch(isActivePane, (active) => {
