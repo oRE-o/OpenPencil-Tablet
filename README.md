@@ -6,6 +6,8 @@ This fork is for offline design work on tablets. It installs alongside the origi
 - Open a local design with the Android picker. The first save creates an editable copy.
 - In **Settings → Fonts → Add fonts**, select local TTF or OTF files to keep them available offline.
 - Export PNG and SVG through the system save dialog.
+- In **Pen** mode, drag a finger to pan, tap with Select to select a layer, or pinch to zoom. Switch to **Touch** to edit with a finger.
+- Use **Sync → Send copy** or **Browse** for an explicit transfer to a compatible private peer. Local editing works without a peer.
 
 See the [Android build and device checks](ANDROID.md) and the [unsigned build workflow](.github/workflows/tablet.yml). The desktop badges, links and release notes below refer to the upstream project.
 

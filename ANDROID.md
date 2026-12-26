@@ -10,7 +10,7 @@ alike. The desktop build is unchanged: the platform-specific work sits behind
 This fork targets arm64-v8a, Android 7.0 or newer. Its application ID is
 `io.github.oreo.openpencil.tablet`. The Kotlin namespace stays unchanged for native bindings.
 Build from the repository root. The [Android tablet workflow](.github/workflows/tablet.yml)
-runs the document and font tests, bundles the editor and produces an unsigned APK.
+runs document, font, gesture and transfer tests, bundles the editor and produces an unsigned APK.
 Sign it locally using the same private key each time to install updates. No account,
 development server or bundled third-party design files are required to edit a local copy.
 
@@ -25,6 +25,36 @@ development server or bundled third-party design files are required to edit a lo
    Confirm that the original has not changed.
 4. Export a selection as PNG and SVG and open each output in another app. Cancel
    one save dialog and confirm that the previous file remains intact.
+5. In **Pen** mode, pan across a selected layer with a finger. Its position should stay
+   fixed on the canvas. Test a pen stroke, a resting palm, a pinch and its transition to
+   a one-finger pan. In **Touch** mode, check a single-finger drag and a cancelled drag.
+6. Check that starting the editor, saving and reconnecting do not call the transfer server.
+   Browse explicitly, open a copy, and send two revisions with the same title. Both
+   revisions should remain available. Test a failed transfer with the device offline.
+
+## Optional manual transfer
+
+The tablet uses a compatible private HTTP service reachable over Tailscale on port
+8773. The peer field accepts a literal Tailscale IPv4 address. Distributors can
+include a suggested address in `assets/tablet-peer.txt` before signing a private APK.
+The public build contains no peer details. The user sees the address before sending
+anything and can change it. No network request runs when the panel opens.
+
+- **Browse** requests `GET /versions`. Return a JSON array of objects with string
+  fields `name`, `date` and `digest` (lowercase SHA-256) and a numeric `size` in bytes.
+  Keep the response within 512 KiB.
+- Choosing a file requests `GET /copy/<digest>.fig`. The client checks the digest and
+  opens a separate tab. A regular Save still goes to the local file picker.
+- **Send copy** posts the current design as raw bytes to `/sync` with content type
+  `application/octet-stream`. The `X-OpenPencil-Name` header holds a URI-encoded
+  file name and `X-OpenPencil-SHA256` carries the expected digest. Return HTTP 201
+  and the same digest header after validating and storing a new revision.
+- Limit each design to 128 MiB. Restrict access to the intended devices at both the
+  network and service layers. Bind only to the private interface. Validate the host,
+  file name, size, archive and digest and prevent overwrites. The digest checks the
+  transfer. Peer authentication relies on the private network.
+- The client skips proxies, redirects and automatic retries. If a connection drops
+  after an upload, inspect the revisions before sending the same copy again.
 
 ## Requirements
 
