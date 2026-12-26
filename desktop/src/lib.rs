@@ -22,6 +22,7 @@ mod network;
 #[cfg(target_os = "linux")]
 mod pinch;
 mod system;
+#[cfg(desktop)]
 mod updates;
 
 use capabilities::DesktopCapabilities;
@@ -271,6 +272,7 @@ pub fn run() {
             launch::take_pending_rooms,
             system::env::sharing_disabled_by_env,
             system::crash::take_last_panic,
+            #[cfg(desktop)]
             updates::check_for_update,
             launch::take_pending_cloud_links,
             system::env::webview_version

@@ -59,13 +59,9 @@ parking_lot = "0.13"
 fontique = "0.14"
 # Lists the system fonts again when a font folder changes (`fonts/watch.rs`).
 notify = "9"
-fix-path-env = { git = "https://github.com/tauri-apps/fix-path-env-rs", branch = "dev" }
-tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-os = "2"
 tauri-plugin-clipboard-manager = "2"
-# Files copied in a file manager, which the clipboard plugin does not read (`files/clipboard.rs`).
-arboard = { version = "3.6", default-features = false }
 tauri-plugin-deep-link = "2"
 keyring = "4.1.5"
 url = "2"
@@ -99,6 +95,8 @@ zbus = "5"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+# Files copied in a file manager, which the clipboard plugin does not read (`files/clipboard.rs`).
+arboard = { version = "3.6", default-features = false }
 # Desktop-only: forks a login shell to rebuild $PATH (no /bin/sh on Android).
 fix-path-env = { git = "https://github.com/tauri-apps/fix-path-env-rs", branch = "dev" }
 # Desktop-only: self-update has no meaning on mobile and reads updater config at init.

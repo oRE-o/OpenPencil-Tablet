@@ -83,7 +83,9 @@ export function createDocumentSourceActions({
 
   /** The file the document saves to; a browser's path is the URL it came from, not a file. */
   function sourceFile() {
-    return { path: isTauri() ? getFilePath() : null, handle: getFileHandle() }
+    const path = isTauri() ? getFilePath() : null
+    // A picker grant has no filesystem timestamp. Keep explicit Save using the original URI.
+    return { path: path?.startsWith('content://') ? null : path, handle: getFileHandle() }
   }
 
   /** The file a recovery copy names. */

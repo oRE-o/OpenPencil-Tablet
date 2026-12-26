@@ -28,7 +28,7 @@ export function createFileWatcher({
     const filePath = getFilePath()
     const fileHandle = getFileHandle()
 
-    if (filePath && IS_TAURI) {
+    if (filePath && IS_TAURI && !filePath.startsWith('content://')) {
       unwatchFile = await watchTauriFile(filePath, getLastWriteTime, reloadFromDisk)
     } else if (fileHandle) {
       unwatchFile = await watchBrowserFile(

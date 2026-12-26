@@ -24,11 +24,18 @@ fn is_image(path: &Path) -> bool {
 
 /// The files on the system clipboard, none when it holds no file copy; an error when the
 /// clipboard cannot be read, such as while another app holds it.
+#[cfg(desktop)]
 fn copied_files() -> Result<Vec<PathBuf>, String> {
     listed(arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get().file_list()))
 }
 
+#[cfg(mobile)]
+fn copied_files() -> Result<Vec<PathBuf>, String> {
+    Ok(Vec::new())
+}
+
 /// A clipboard without files is an empty list, any other failure an error.
+#[cfg(desktop)]
 fn listed(read: Result<Vec<PathBuf>, arboard::Error>) -> Result<Vec<PathBuf>, String> {
     match read {
         Ok(files) => Ok(files),
@@ -87,7 +94,7 @@ pub async fn read_clipboard_image_file<R: Runtime>(
     .map(tauri::ipc::Response::new)
 }
 
-#[cfg(test)]
+#[cfg(all(test, desktop))]
 mod tests {
     use super::*;
 

@@ -122,6 +122,7 @@ const answerPlatform = (
     cache.delete(path)
     return null
   }
+  if (command === 'allow_save_partial') return String(args?.path) + '.00000001.saving'
   if (command === 'plugin:fs|lstat') return { isSymlink: false }
   if (command === 'plugin:fs|rename') {
     const { oldPath, newPath } = args as { oldPath: string; newPath: string }
@@ -268,6 +269,7 @@ describe('a plain path on Android', () => {
     const { writer } = writerFor('/data/data/net.dannote.open_pencil/files/a.fig')
 
     expect(await writer(streamOf([9]), 3)).toBe(true)
+    expect(cache.get('/data/data/net.dannote.open_pencil/files/a.fig')).toEqual(new Uint8Array([9]))
     expect(platformWrites).toHaveLength(0)
   })
 })
@@ -288,6 +290,7 @@ describe('a content:// path on desktop', () => {
     const { writer } = writerFor(PICKED)
 
     expect(await writer(streamOf([4]), 1)).toBe(true)
+    expect(cache.get(PICKED)).toEqual(new Uint8Array([4]))
     expect(platformWrites).toHaveLength(0)
   })
 })
