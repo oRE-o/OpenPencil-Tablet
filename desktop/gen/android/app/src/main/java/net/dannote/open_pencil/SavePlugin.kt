@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
@@ -30,6 +31,7 @@ class UriArgs {
  * `std::fs` cannot open — the desktop save path works on paths. Only the platform can
  * resolve that URI, so the copy happens here through the ContentResolver.
  */
+@TauriPlugin
 class SavePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun copyToUri(invoke: Invoke) {

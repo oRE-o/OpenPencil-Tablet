@@ -37,7 +37,7 @@ android {
     namespace = "net.dannote.open_pencil"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "net.dannote.open_pencil"
+        applicationId = "io.github.oreo.openpencil.tablet"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

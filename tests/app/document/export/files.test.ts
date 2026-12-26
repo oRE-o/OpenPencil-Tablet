@@ -50,6 +50,32 @@ describe('Tauri file actions', () => {
     )
   })
 
+  test('opens a numbered Android document by its provider name and reads the original URI', async () => {
+    const uri = 'content://com.android.providers.downloads.documents/document/1234'
+    await mockTauriIPC((cmd, args) => {
+      if (cmd === 'content_uri_display_name') {
+        expect(args).toEqual({ uri })
+        return '화면 1.fig'
+      }
+      expect(cmd).toBe('plugin:fs|read_file')
+      expect(args).toEqual({ path: uri, options: undefined })
+      return [80, 75, 3, 4]
+    })
+    const file = await readTauriDesignFile(uri)
+    expect(file.name).toBe('화면 1.fig')
+    expect(file.size).toBe(4)
+  })
+
+  test('rejects an unsupported Android document without reading it', async () => {
+    const calls: string[] = []
+    await mockTauriIPC((cmd) => {
+      calls.push(cmd)
+      return 'Photo.jpg'
+    })
+    await expect(readTauriDesignFile('content://provider/42')).rejects.toThrow('Photo.jpg')
+    expect(calls).toEqual(['content_uri_display_name'])
+  })
+
   test('reads a Tauri design file into a File object', async () => {
     await mockTauriIPC((cmd, args) => {
       expect(cmd).toBe('plugin:fs|read_file')

@@ -10,6 +10,7 @@ import type { DocumentSourceAccess } from '@/app/document/io/types'
 import { androidDocumentName, createDocumentWriter } from '@/app/document/io/write'
 import type { StorageCoverDrawer } from '@/app/integrations/storage/types'
 import { rememberRecentFile } from '@/app/recent-files'
+import { isAndroid } from '@/app/tauri/env'
 import { IS_TAURI } from '@/constants'
 
 type SaveActionsOptions = Omit<DocumentSourceAccess, 'getSavedVersion'> & {
@@ -86,6 +87,7 @@ export function createSaveActions({
         return wrote
       })
     }
+    if (IS_TAURI && isAndroid()) return saveFigFileAs()
     if (downloadName) {
       return withProgress(async (progress) => {
         const { stream, version } = await buildVersionedFigStream()

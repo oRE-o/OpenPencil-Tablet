@@ -12,13 +12,14 @@ import { anySignal } from '@open-pencil/std/timing'
 
 import { setOpenPencilOpenFileHandler } from '@/app/browser-bridge'
 import { resolveBrowserFileURL } from '@/app/document/io/browser'
+import { androidDocumentName } from '@/app/document/io/write'
 import type { EditorStore } from '@/app/editor/active-store'
 import { notificationMessages } from '@/app/i18n/notifications'
 import { rememberRecentFile } from '@/app/recent-files'
 import { toast } from '@/app/shell/ui'
 import { getTabsSnapshot, openFileInNewTab, switchTab } from '@/app/tabs'
 import { findTabByFileIdentity } from '@/app/tabs/open/identity'
-import { isTauri } from '@/app/tauri/env'
+import { isAndroid, isTauri } from '@/app/tauri/env'
 import { IS_BROWSER } from '@/constants'
 
 const io = new IORegistry(BUILTIN_IO_FORMATS)
@@ -126,14 +127,17 @@ export async function openDesignFileBatch<T>(
 }
 
 export async function readTauriDesignFile(path: string): Promise<File> {
-  assertSupportedDesignFile(path)
+  // Android's document ID can be just a number. Validate the provider's name, but read the URI.
+  const name = path.startsWith('content://') ? await androidDocumentName(path) : null
+  assertSupportedDesignFile(name ?? path)
   const bytes = await readFile(path)
-  return new File([bytes], basename(path) || 'file.fig')
+  return new File([bytes], name || basename(path) || 'file.fig')
 }
 
 export async function chooseTauriOpenPaths(): Promise<string[]> {
+  // Android drops unknown extensions from its MIME filter, which can hide every .fig file.
   const paths = await open({
-    filters: [{ name: 'Design file', extensions: READABLE_DOCUMENT_EXTENSIONS }],
+    filters: isAndroid() ? [] : [{ name: 'Design file', extensions: READABLE_DOCUMENT_EXTENSIONS }],
     multiple: true
   })
   if (!paths) return []
@@ -144,6 +148,8 @@ export async function chooseTauriOpenPaths(): Promise<string[]> {
 export async function openFileFromPath(path: string): Promise<EditorStore | undefined> {
   if (!isTauri()) return undefined
   const file = await readTauriDesignFile(path)
+  // ACTION_GET_CONTENT only grants temporary read access. The first save picks a writable copy.
+  if (path.startsWith('content://')) return openFileInNewTab(file)
   const store = await openFileInNewTab(file, { path })
   rememberRecentFile(path, store.state.documentKind)
   return store

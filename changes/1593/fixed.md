@@ -1,0 +1,1 @@
+- Android can open designs from the system picker even when the provider returns a numeric ID. The first save asks for a writable copy.
